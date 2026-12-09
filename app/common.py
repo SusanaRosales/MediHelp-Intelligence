@@ -20,7 +20,7 @@ from medihelp.schema import rel_path  # noqa: E402
 
 DATA_DIR = Path(os.environ.get("MEDIHELP_DATA_DIR", ROOT / "data"))
 MODELS_DIR = Path(os.environ.get("MEDIHELP_MODELS_DIR", ROOT / "models"))
-REPORTS_DIR = ROOT / "reports"
+REPORTS_DIR = Path(os.environ.get("MEDIHELP_REPORTS_DIR", ROOT / "reports"))
 
 INK, TEAL, SAND, CORAL, AMBER, GREEN, SLATE = "#10242B", "#0E7C7B", "#F6F4EF", "#E4572E", "#E9A23B", "#3A8D5D", "#5B6B70"
 PALETTE = [TEAL, "#1F4E5F", AMBER, CORAL, "#7A9E7E", "#8C6A5D", "#4A7C9D", "#B5838D", "#6D597A", "#9C8F6A", "#3D5A80", "#C47F5A"]
@@ -96,7 +96,18 @@ def data_ready() -> bool:
 
 
 def models_ready() -> bool:
-    return (MODELS_DIR / "registry.json").exists()
+    if not (MODELS_DIR / "registry.json").exists():
+        return False
+    return not model_artifact_issues()
+
+
+def model_artifact_issues() -> list[str]:
+    if not (MODELS_DIR / "registry.json").exists():
+        return ["No existe models/registry.json"]
+    try:
+        return get_registry().artifact_issues()
+    except (OSError, ValueError, KeyError) as exc:
+        return [f"No se pudo leer models/registry.json: {exc}"]
 
 
 @st.cache_data(show_spinner=False)

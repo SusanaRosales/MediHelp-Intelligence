@@ -142,6 +142,8 @@ clínicos), **Gestión de camas** (mapa, proyección 24/48/72 h, asignación óp
 * `docs/generation_report.md` — volumen, distribuciones, faltantes, estacionalidad y escalabilidad
 * `docs/validation_report.md` — resultado de las verificaciones automáticas
 * `docs/model_evaluation_report.md` — métricas reales de prueba, líneas base, supervivencia, router, aprendizaje continuo
+* `docs/technical_audit.md` ? auditor?a de robustez, verificaci?n reproducible y pendientes t?cnicos
+* `docs/ui_qa_report.md` ? recorrido QA funcional de todas las vistas de Streamlit y defectos corregidos
 
 ## Limitaciones conocidas
 

@@ -21,7 +21,10 @@ def _calibration(df: pd.DataFrame, bins: int = 10) -> pd.DataFrame:
 def render() -> None:
     C.header("MLOps", "Modelos", "Registro de versiones, métricas reales de prueba, deriva, reentrenamiento champion/challenger y aprendizaje continuo.")
     if not C.models_ready():
-        st.error("No hay modelos. Ejecute `.\\.venv\\Scripts\\medihelp train --data-dir data`.")
+        issues = C.model_artifact_issues()
+        st.error("Faltan modelos o artefactos. Ejecute `medihelp train --data-dir data` para regenerarlos.")
+        for issue in issues:
+            st.caption(issue)
         return
     reg = C.get_registry()
     mp = C.REPORTS_DIR / "model_metrics.json"
@@ -135,8 +138,12 @@ def render() -> None:
             tl = pd.read_csv(tl_p)
             st.dataframe(tl, hide_index=True)
             fig = go.Figure()
-            col = [c for c in tl.columns if c.startswith("live_") and c != "live_brier"][0]
-            fig.add_scatter(x=tl["period"], y=tl[col], name="AUC en vivo (campeón)", mode="lines+markers", line=dict(color=C.TEAL))
+            live_cols = [c for c in tl.columns if c.startswith("live_") and c != "live_brier"]
+            if live_cols:
+                col = live_cols[0]
+                fig.add_scatter(x=tl["period"], y=tl[col], name=f"Metric in vivo ({col})", mode="lines+markers", line=dict(color=C.TEAL))
+            else:
+                st.info("No hay metricas en vivo en este historial.")
             if "challenger_holdout" in tl:
                 fig.add_scatter(x=tl["period"], y=tl["challenger_holdout"], name="Retador (holdout)", mode="markers",
                                 marker=dict(color=C.AMBER, size=10))

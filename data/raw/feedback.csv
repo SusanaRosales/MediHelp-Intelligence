@@ -362,3 +362,4 @@ FBK-0000360,PRD-00002479,ADM-0000785,2025-06-30 11:49:07,Médico hospitalista,co
 FBK-0000361,PRD-00002490,ADM-0000853,2025-06-30 14:50:04,Enfermería jefe,incorrecta,length_of_stay_hours,50.4,9,3,La estimación no coincidió con el desenlace real.,False,simulacion_historica
 FBK-0000362,PRD-00002492,ADM-0000856,2025-06-29 19:22:23,Enfermería jefe,incorrecta,clinically_required_unit,Pediatría,Observación,1,La estimación no coincidió con el desenlace real.,True,simulacion_historica
 FBK-0000363,PRD-00002493,ADM-0000856,2025-06-30 12:15:57,Coordinación de urgencias,incorrecta,length_of_stay_hours,77,6.2,1,La estimación no coincidió con el desenlace real.,True,simulacion_historica
+FBK-APP-7978f05f,APP-20261209124645-02851d,NUEVO-20261209124550,2026-12-09 12:47:02,Médico hospitalista,correcta,hospitalization_required,0,,4,,True,app

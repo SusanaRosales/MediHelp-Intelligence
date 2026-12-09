@@ -11,7 +11,6 @@ from __future__ import annotations
 import gc
 import json
 import time
-import warnings
 from datetime import datetime
 from pathlib import Path
 
@@ -56,8 +55,6 @@ from .common import (
 from .specialists import PlattCalibrator, SpecialistModel
 from .tasks import TASK_SPECS, task_frame
 from .timeseries import DailyForecaster, load_daily
-
-warnings.filterwarnings("ignore")
 
 MIN_SUBGROUP_N = 30
 AUDIT_ALGOS_CLS = ["logistic_regression", "random_forest", "xgboost", "catboost"]

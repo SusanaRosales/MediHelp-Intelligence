@@ -61,10 +61,19 @@ def render() -> None:
                 cur = cur.assign(riesgo=p).sort_values("riesgo", ascending=False)
                 hits = cur[cur["riesgo"] >= thr]
                 fe = C.feedback_engine()
+                active_model = al[(al["alert_type"] == "modelo") & (al["status"] == "activa")]
+                already_alerted = set(active_model["admission_id"].dropna().astype(str))
+                created = 0
                 for _, r in hits.iterrows():
-                    fe.add_alert(r["admission_id"], r["current_unit"], "modelo", "alta" if r["riesgo"] >= 2 * thr else "media",
+                    admission_id = str(r["admission_id"])
+                    if admission_id in already_alerted:
+                        continue
+                    fe.add_alert(admission_id, r["current_unit"], "modelo", "alta" if r["riesgo"] >= 2 * thr else "media",
                                  f"Riesgo de deterioro 24 h = {r['riesgo']:.0%} (modelo {C.get_registry().production_version('deterioration_within_24h')}).")
-                st.success(f"{len(hits)} alertas del modelo creadas de {len(cur)} pacientes evaluados en {last_t:%Y-%m-%d %H:%M}.")
+                    already_alerted.add(admission_id)
+                    created += 1
+                skipped = len(hits) - created
+                st.success(f"{created} alertas nuevas creadas; {skipped} activas ya existentes omitidas, de {len(cur)} pacientes evaluados en {last_t:%Y-%m-%d %H:%M}.")
                 st.dataframe(cur[["admission_id", "current_unit", "age_years", "clinical_family", "riesgo"]].head(15).round(3), hide_index=True)
                 st.cache_data.clear()
     with st.expander("Crear alerta manual"):

@@ -66,6 +66,51 @@ def test_registry_versioning_and_promotion(tmp_path):
     reg.promote("demo", v2)
     assert reg.production_version("demo") == v2 and reg.load("demo") == {"w": 2}
     assert set(reg.table()["stage"]) == {"archived", "production"}
+    import pytest
+    with pytest.raises(ValueError, match="Version desconocida"):
+        reg.promote("demo", "demo-v999")
+    with pytest.raises(KeyError, match="Modelo desconocido"):
+        reg.promote("missing", "missing-v001")
+    assert reg.production_version("demo") == v2
+
+
+def test_registry_instances_do_not_overwrite_each_others_versions(tmp_path):
+    first = ModelRegistry(tmp_path, None, use_mlflow=False)
+    second = ModelRegistry(tmp_path, None, use_mlflow=False)
+    assert first.register("demo", {"w": 1}, {}, "lr", 10) == "demo-v001"
+    assert second.register("demo", {"w": 2}, {}, "rf", 10, stage="staging") == "demo-v002"
+    fresh = ModelRegistry(tmp_path, None, use_mlflow=False)
+    assert [v["version"] for v in fresh.reg["models"]["demo"]["versions"]] == ["demo-v001", "demo-v002"]
+
+
+def test_registry_repairs_unique_misplaced_artifact(tmp_path):
+    reg = ModelRegistry(tmp_path, None, use_mlflow=False)
+    version = reg.register("demo", {"ready": True}, {}, "fixture", 1)
+    expected = tmp_path / "demo" / f"{version}.joblib"
+    misplaced = tmp_path / "other" / "demo" / f"{version}.joblib"
+    misplaced.parent.mkdir(parents=True)
+    expected.replace(misplaced)
+
+    assert reg.artifact_issues() == []
+    assert reg.load("demo") == {"ready": True}
+    assert expected.is_file()
+
+
+def test_registry_missing_artifact_has_recovery_message(tmp_path):
+    import pytest
+    reg = ModelRegistry(tmp_path, None, use_mlflow=False)
+    reg.register("demo", {"ready": True}, {}, "fixture", 1)
+    (tmp_path / "demo" / "demo-v001.joblib").unlink()
+    with pytest.raises(FileNotFoundError, match="Reentrene ese objetivo"):
+        reg.load("demo")
+
+
+def test_registry_artifact_issues_reports_stale_production_pointer(tmp_path):
+    reg = ModelRegistry(tmp_path, None, use_mlflow=False)
+    reg.register("demo", {"ready": True}, {}, "fixture", 1)
+    reg.reg["models"]["demo"]["production"] = "demo-v999"
+    reg.save()
+    assert "demo: registry.json apunta a una versión inexistente (demo-v999)" in reg.artifact_issues()
 
 
 def test_feedback_engine_roundtrip(small_data, tmp_path):
@@ -82,6 +127,11 @@ def test_feedback_engine_roundtrip(small_data, tmp_path):
     assert "ADM-0000001" in set(corr["admission_id"])
     al = pd.read_csv(d / "raw" / "alerts.csv")
     assert fe.update_alert(al["alert_id"].iloc[0], "atendida")
+
+
+def test_feedback_update_missing_alert_file_returns_false(tmp_path):
+    fe = FeedbackEngine(tmp_path)
+    assert not fe.update_alert("ALR-UNKNOWN", "atendida")
 
 
 def test_drift_detector_flags_shift(small_data):

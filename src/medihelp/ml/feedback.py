@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ..schema import columns, rel_path
+from ..storage import append_dataframe, file_lock, write_dataframe_atomically_locked
 
 
 class FeedbackEngine:
@@ -26,7 +27,7 @@ class FeedbackEngine:
 
     def _append(self, path: Path, table: str, row: dict) -> None:
         df = pd.DataFrame([row], columns=columns(table))
-        df.to_csv(path, mode="a", header=not path.exists(), index=False, encoding="utf-8")
+        append_dataframe(path, df)
 
     # ------------------------------------------------------------------ predictions
     def log_prediction(self, admission_id: str, patient_id: str, target: str, value, proba=None, lower=None, upper=None,
@@ -92,14 +93,17 @@ class FeedbackEngine:
     def update_alert(self, alert_id: str, status: str) -> bool:
         if status not in ("activa", "atendida", "descartada"):
             raise ValueError("estado inválido")
-        df = pd.read_csv(self.alert_path, low_memory=False)
-        m = df["alert_id"] == alert_id
-        if not m.any():
-            return False
-        df.loc[m, "status"] = status
-        df.loc[m, "resolved_at"] = self._now() if status != "activa" else ""
-        df.to_csv(self.alert_path, index=False, encoding="utf-8")
-        return True
+        with file_lock(self.alert_path):
+            if not self.alert_path.exists():
+                return False
+            df = pd.read_csv(self.alert_path, low_memory=False)
+            m = df["alert_id"] == alert_id
+            if not m.any():
+                return False
+            df.loc[m, "status"] = status
+            df.loc[m, "resolved_at"] = self._now() if status != "activa" else ""
+            write_dataframe_atomically_locked(self.alert_path, df)
+            return True
 
     def add_alert(self, admission_id: str, unit: str, alert_type: str, severity: str, message: str) -> str:
         aid = f"ALR-APP-{uuid.uuid4().hex[:8]}"

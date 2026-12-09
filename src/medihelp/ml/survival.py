@@ -6,17 +6,11 @@ Both share the same preprocessing (imputation + one-hot + scaling) as the tabula
 """
 from __future__ import annotations
 
-import warnings
-
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 
 from .common import HAS_LIFELINES, concordance_index, feature_lists, make_preprocessor, prepare_X
-
-warnings.filterwarnings("ignore", module="lifelines")
-warnings.filterwarnings("ignore", message=".*keyword-only.*")
-
 
 class WeibullAFT:
     def __init__(self, level: str = "admission", l2: float = 1.0):

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import importlib.util
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -18,9 +17,6 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from ..features import ADMISSION_CATEGORICAL, ADMISSION_NUMERIC, SNAPSHOT_CATEGORICAL, SNAPSHOT_NUMERIC
 from ..schema import rel_path
-
-warnings.filterwarnings("ignore", category=UserWarning)
-warnings.filterwarnings("ignore", category=FutureWarning)
 
 HAS_XGB = importlib.util.find_spec("xgboost") is not None
 HAS_LGBM = importlib.util.find_spec("lightgbm") is not None
@@ -59,7 +55,9 @@ def resplit(df: pd.DataFrame, level: str, train=0.70, valid=0.15) -> pd.DataFram
 
 def load_admission_dataset(data_dir: str | Path) -> pd.DataFrame:
     d = Path(data_dir)
-    X = pd.read_csv(d / rel_path("admissions_consolidated"), low_memory=False, parse_dates=["arrival_time", "observation_time"])
+    needed = set(ADMISSION_NUMERIC + ADMISSION_CATEGORICAL + ["admission_id", "arrival_time", "observation_time"])
+    X = pd.read_csv(d / rel_path("admissions_consolidated"), low_memory=False,
+                    usecols=lambda c: c in needed, parse_dates=["arrival_time", "observation_time"])
     y = pd.read_csv(d / rel_path("labels_admission"), low_memory=False)
     df = X.merge(y.drop(columns=["observation_time"]), on="admission_id", how="inner")
     df["split"] = temporal_split(df["arrival_time"])
@@ -68,7 +66,9 @@ def load_admission_dataset(data_dir: str | Path) -> pd.DataFrame:
 
 def load_snapshot_dataset(data_dir: str | Path) -> pd.DataFrame:
     d = Path(data_dir)
-    X = pd.read_csv(d / rel_path("stay_snapshots"), low_memory=False, parse_dates=["snapshot_time", "arrival_time"])
+    needed = set(SNAPSHOT_NUMERIC + SNAPSHOT_CATEGORICAL + ["snapshot_id", "admission_id", "snapshot_time", "arrival_time"])
+    X = pd.read_csv(d / rel_path("stay_snapshots"), low_memory=False,
+                    usecols=lambda c: c in needed, parse_dates=["snapshot_time", "arrival_time"])
     y = pd.read_csv(d / rel_path("labels_stay_snapshots"), low_memory=False).drop(columns=["admission_id", "snapshot_time"])
     df = X.merge(y, on="snapshot_id", how="inner")
     # group-aware temporal split: every snapshot of an admission falls in the split of its arrival time

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
@@ -13,7 +15,7 @@ import yaml
 import common as C
 from medihelp.config import CONFIG_DIR, load_config
 
-SANDBOX = C.ROOT / "data_sandbox"
+SANDBOX = Path(os.environ.get("MEDIHELP_SANDBOX_DIR", C.ROOT / "data_sandbox"))
 
 
 def render() -> None:

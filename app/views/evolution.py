@@ -51,6 +51,10 @@ def render() -> None:
     snaps = C.table("stay_snapshots", ("snapshot_time",))
     have = snaps["admission_id"].value_counts()
     cand = adm[adm["admission_id"].isin(have[have >= 2].index)].sort_values("arrival_time", ascending=False)
+    if cand.empty:
+        st.info("No hay atenciones hospitalizadas con al menos dos fotos diarias.")
+        C.disclaimer()
+        return
     labels = dict(zip(cand["admission_id"], cand["admission_id"] + " · " + cand["arrival_time"].str[:16] + " · " +
                       cand["primary_dx_name"] + " · " + cand["clinical_family"]))
     sel = st.selectbox("Atención hospitalizada (con ≥2 fotografías diarias)", cand["admission_id"], format_func=labels.get)

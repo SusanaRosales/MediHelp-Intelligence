@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +16,7 @@ import joblib
 import pandas as pd
 
 from ..schema import columns, rel_path
+from ..storage import append_dataframe, atomic_write_text, file_lock
 from .common import HAS_MLFLOW, clean_float
 
 
@@ -28,30 +31,39 @@ class ModelRegistry:
         self._cache: dict = {}
 
     def save(self) -> None:
-        self.path.write_text(json.dumps(clean_float(self.reg), ensure_ascii=False, indent=2), encoding="utf-8")
+        with file_lock(self.path):
+            self._save_locked()
+
+    def _save_locked(self) -> None:
+        atomic_write_text(self.path, json.dumps(clean_float(self.reg), ensure_ascii=False, indent=2))
+
+    def _reload(self) -> None:
+        self.reg = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {"models": {}}
 
     def register(self, task: str, obj, metrics: dict, algorithm: str, train_rows: int, stage: str = "production",
                  primary_metric: str = "", notes: str = "", params: dict | None = None) -> str:
-        entry = self.reg["models"].setdefault(task, {"versions": [], "production": None})
-        n = len(entry["versions"]) + 1
-        version = f"{task}-v{n:03d}"
-        art = self.dir / task / f"{version}.joblib"
-        art.parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump(obj, art, compress=3)
-        created = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        if stage == "production" and entry["production"]:
-            for v in entry["versions"]:
-                if v["version"] == entry["production"]:
-                    v["stage"] = "archived"
-        rec = {"version": version, "algorithm": algorithm, "created_at": created, "stage": stage, "metrics": clean_float(metrics),
-               "primary_metric": primary_metric, "train_rows": int(train_rows), "artifact": str(art.relative_to(self.dir)),
-               "notes": notes}
-        if self.use_mlflow:
-            rec["mlflow_run_id"] = self._mlflow_log(task, version, algorithm, metrics, params or {}, art)
-        entry["versions"].append(rec)
-        if stage == "production":
-            entry["production"] = version
-        self.save()
+        with file_lock(self.path):
+            self._reload()
+            entry = self.reg["models"].setdefault(task, {"versions": [], "production": None})
+            n = len(entry["versions"]) + 1
+            version = f"{task}-v{n:03d}"
+            art = self.dir / task / f"{version}.joblib"
+            art.parent.mkdir(parents=True, exist_ok=True)
+            joblib.dump(obj, art, compress=3)
+            created = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            if stage == "production" and entry["production"]:
+                for v in entry["versions"]:
+                    if v["version"] == entry["production"]:
+                        v["stage"] = "archived"
+            rec = {"version": version, "algorithm": algorithm, "created_at": created, "stage": stage,
+                   "metrics": clean_float(metrics), "primary_metric": primary_metric, "train_rows": int(train_rows),
+                   "artifact": str(art.relative_to(self.dir)), "notes": notes}
+            if self.use_mlflow:
+                rec["mlflow_run_id"] = self._mlflow_log(task, version, algorithm, metrics, params or {}, art)
+            entry["versions"].append(rec)
+            if stage == "production":
+                entry["production"] = version
+            self._save_locked()
         self._append_model_versions(task, rec)
         self._cache.pop(task, None)
         return version
@@ -80,7 +92,7 @@ class ModelRegistry:
                "metric_name": rec["primary_metric"], "metric_value": rec["metrics"].get(rec["primary_metric"], ""),
                "artifact_path": f"models/{rec['artifact']}", "notes": rec["notes"]}
         df = pd.DataFrame([row], columns=columns("model_versions"))
-        df.to_csv(p, mode="a", header=not p.exists(), index=False, encoding="utf-8")
+        append_dataframe(p, df)
 
     # ------------------------------------------------------------------ access
     def production_version(self, task: str) -> str | None:
@@ -100,21 +112,80 @@ class ModelRegistry:
         key = (task, version)
         if key not in self._cache:
             rec = self.info(task, version)
-            self._cache[key] = joblib.load(self.dir / rec["artifact"])
+            if rec is None:
+                raise KeyError(f"No existe la versión {version!r} del modelo {task!r} en registry.json")
+            artifact = self._resolve_artifact(task, version, rec)
+            self._cache[key] = joblib.load(artifact)
         return self._cache[key]
 
+    def _resolve_artifact(self, task: str, version: str, rec: dict) -> Path:
+        """Find the registered artifact, repairing a unique misplaced copy if possible."""
+        expected = self.dir / rec["artifact"]
+        if expected.is_file():
+            return expected
+
+        filename = Path(rec["artifact"]).name
+        matches = [p for p in self.dir.rglob(filename) if p.is_file()]
+        if len(matches) == 1:
+            expected.parent.mkdir(parents=True, exist_ok=True)
+            with file_lock(expected):
+                if not expected.is_file():
+                    fd, temp_name = tempfile.mkstemp(prefix=f".{expected.name}.", suffix=".tmp", dir=expected.parent)
+                    os.close(fd)
+                    try:
+                        shutil.copyfile(matches[0], temp_name)
+                        os.replace(temp_name, expected)
+                    except BaseException:
+                        try:
+                            os.unlink(temp_name)
+                        except FileNotFoundError:
+                            pass
+                        raise
+            return expected
+
+        reason = "no se encontró" if not matches else f"se encontraron {len(matches)} copias ambiguas"
+        raise FileNotFoundError(
+            f"No se puede cargar {task} ({version}): {reason} el artefacto '{filename}'. "
+            f"Ruta registrada: '{expected}'. Reentrene ese objetivo para regenerarlo."
+        )
+
     def promote(self, task: str, version: str) -> None:
-        entry = self.reg["models"][task]
-        for v in entry["versions"]:
-            if v["version"] == entry["production"]:
-                v["stage"] = "archived"
-            if v["version"] == version:
-                v["stage"] = "production"
-        entry["production"] = version
-        self.save()
+        with file_lock(self.path):
+            self._reload()
+            entry = self.reg["models"].get(task)
+            if entry is None:
+                raise KeyError(f"Modelo desconocido: {task}")
+            if not any(v["version"] == version for v in entry["versions"]):
+                raise ValueError(f"Version desconocida para {task}: {version}")
+            for v in entry["versions"]:
+                if v["version"] == version:
+                    v["stage"] = "production"
+                elif v["version"] == entry["production"] or v["stage"] == "production":
+                    v["stage"] = "archived"
+            entry["production"] = version
+            self._save_locked()
+        self._cache.pop(task, None)
 
     def tasks(self) -> list[str]:
         return list(self.reg["models"])
+
+    def artifact_issues(self) -> list[str]:
+        """Return broken production artifact references and repair unique misplaced copies."""
+        issues = []
+        for task in self.tasks():
+            version = self.production_version(task)
+            if version is None:
+                issues.append(f"{task}: no tiene versión de producción")
+                continue
+            rec = self.info(task, version)
+            if rec is None:
+                issues.append(f"{task}: registry.json apunta a una versión inexistente ({version})")
+                continue
+            try:
+                self._resolve_artifact(task, version, rec)
+            except (FileNotFoundError, KeyError) as exc:
+                issues.append(str(exc))
+        return issues
 
     def table(self) -> pd.DataFrame:
         rows = []

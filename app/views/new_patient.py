@@ -8,6 +8,7 @@ import streamlit as st
 
 import common as C
 from medihelp.catalogs.clinical import COMORBIDITIES, LABS, VITALS
+from medihelp.storage import append_dataframe
 
 
 def render() -> None:
@@ -93,7 +94,7 @@ def render() -> None:
         out = C.DATA_DIR / "app" / "new_patients.csv"
         out.parent.mkdir(exist_ok=True)
         row = {"patient_ref": pid, "created_at": now.strftime("%Y-%m-%d %H:%M:%S"), **{k: v for k, v in feats.items()}}
-        pd.DataFrame([row]).to_csv(out, mode="a", header=not out.exists(), index=False, encoding="utf-8")
+        append_dataframe(out, pd.DataFrame([row]))
         b2.success(f"Paciente {pid} guardado. Abra **Predicción** → 'Paciente nuevo'.")
     if "new_patient" in st.session_state:
         with st.expander("Vector de variables generado (mismo código que el entrenamiento)"):

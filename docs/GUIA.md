@@ -54,7 +54,7 @@ El estado real solo cambia en el núcleo, y solo después de un permiso vigente.
 **Estación.** La cámara se queda en el puesto. La imagen no viaja al motor.
 
 - La mano cuenta los dedos y resalta esa acción. Un número fuera de la lista no envía nada.
-- El puño confirma las acciones que no son críticas. Iniciar cirugía y otras críticas piden otra vez la credencial RFID.
+- El puño confirma las acciones que no son críticas. Iniciar cirugía y otras críticas piden una confirmación explícita. La credencial RFID es opcional y la institución la puede exigir por acción.
 - Registrar este rostro guarda una plantilla solo en ese navegador, después de identificarse. La próxima vez la cámara propone la identidad y el servidor vuelve a comprobar el permiso.
 - Si no hay cámara, la credencial y el toque siguen funcionando.
 

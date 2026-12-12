@@ -14,6 +14,18 @@ CANALES = {
     "ble": "p-ble",
     "hl7": "p-as400",
     "archivo": "p-as400",
+    "rfid": "p-rfid",
+}
+
+# Puntos de control del recorrido con lector RFID: punto -> acción de hito.
+PUNTOS_RFID = {
+    "porteria": "registrar_llegada",
+    "preparacion": "ingresar_preparacion",
+    "quirofano_entrada": "ingresar_quirofano",
+    "quirofano_salida": "salir_quirofano",
+    "recuperacion": "ingresar_recuperacion",
+    "traslado": "iniciar_traslado",
+    "salida": "registrar_salida",
 }
 
 
@@ -79,6 +91,31 @@ class AdaptadorBLE:
         )
 
 
+class AdaptadorRFID:
+    """Lectura de un punto de control del recorrido. Sin `punto`, espera un registro documentado."""
+
+    tipo = "rfid"
+
+    def traducir(self, crudo: dict, hospital_id: str, ahora: datetime) -> HechoExterno:
+        punto = crudo.get("punto")
+        if punto is None:
+            return AdaptadorDocumentado(self.tipo).traducir(crudo, hospital_id, ahora)
+        if punto not in PUNTOS_RFID:
+            raise ErrorOperativo(f"El punto RFID {punto} no está configurado.", "conector")
+        carga = dict(crudo.get("carga") or {})
+        for clave in ("episodio_id", "confianza"):
+            if crudo.get(clave) is not None:
+                carga[clave] = crudo[clave]
+        return HechoExterno(
+            clave_idempotencia=crudo["clave"],
+            hospital_id=hospital_id,
+            origen=self.tipo,
+            hora_origen=_hora(crudo.get("hora"), ahora),
+            tipo=PUNTOS_RFID[punto],
+            carga=carga,
+        )
+
+
 class AdaptadorDocumentado:
     """Orbital, BMI y el resto esperan el canal real. No inventan una API."""
 
@@ -111,7 +148,7 @@ ADAPTADORES = {
     "archivo": AdaptadorDocumentado("archivo"),
     "orbital": AdaptadorDocumentado("orbital"),
     "bmi": AdaptadorDocumentado("bmi"),
-    "rfid": AdaptadorDocumentado("rfid"),
+    "rfid": AdaptadorRFID(),
 }
 
 
@@ -138,7 +175,7 @@ def incorporar(db, reloj, publicador, hospital_id: str, origen: str, crudo: dict
         accion=hecho.tipo,
         fuente="adaptador",
         confirmada=True,
-        datos=hecho.carga,
+        datos={**hecho.carga, "hora_origen": hecho.hora_origen.isoformat(), "canal": hecho.origen},
         episodio_id=hecho.carga.get("episodio_id"),
     )
     resultado = ejecutar(db, reloj, publicador, solicitud)

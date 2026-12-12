@@ -47,9 +47,10 @@ def registrar_modelos() -> None:
     from medihelp.institucion import modelos as _institucion
     from medihelp.inteligencia import modelos as _inteligencia
     from medihelp.nucleo import modelos as _nucleo
+    from medihelp.recorrido import modelos as _recorrido
     from medihelp.reporte import modelos as _reporte
 
-    del _conexion, _institucion, _inteligencia, _nucleo, _reporte
+    del _conexion, _institucion, _inteligencia, _nucleo, _recorrido, _reporte
 
 
 def crear_tablas(motor) -> None:

@@ -102,13 +102,24 @@ El resto de la jornada de demostración, con puestos y credenciales de turno, es
 **Estación.** La cámara se queda en el puesto. La imagen no viaja al motor.
 
 - La mano cuenta los dedos y resalta esa acción.
-- El puño confirma las acciones que no son críticas. Las críticas piden otra vez la credencial RFID.
+- El puño confirma las acciones que no son críticas. Las críticas piden una confirmación explícita. La credencial RFID es opcional: la institución la exige por acción en Control → Institución (`POST /api/institucion/acciones/{accion}` con `exige_rfid`).
 - Registrar un rostro guarda la plantilla solo en ese navegador, después de identificarse.
 - Sin cámara, la credencial y el toque siguen funcionando.
 
 La primera apertura de la estación descarga los modelos de visión, así que hace falta red.
 
 **Inteligencia.** Muestra una recomendación a la vez, con motivo, confianza e impacto. Aprobar o rechazar exige una sesión con esa responsabilidad. El escenario compara ocupación actual, simulada y optimizada sin tocar los gemelos. Un modelo nuevo queda en espera hasta que alguien con permiso de modelos lo aprueba.
+
+## Recorrido del paciente
+
+La fase 1 mide los tiempos del paciente de punta a punta:
+
+portería → admisiones → sala de preparación → quirófano (entrada del paciente, inicio de cirugía, fin de cirugía, salida del paciente) → recuperación → salida ambulatoria u hospitalización → alta médica → boleta de salida → verificación de facturación → egreso de enfermería → traslado por camillero → salida de la clínica.
+
+- Cada hito es un evento del núcleo. Lo produce una acción del catálogo, con su permiso, o una lectura RFID de un punto de control (`origen: rfid`, con `punto`).
+- El hito guarda la hora, la fuente, el canal, la confianza y si fue automático o manual. El catálogo de hitos es configurable por institución.
+- `GET /api/reporte/{episodio}` incluye el campo `recorrido`, con los hitos, la duración de cada tramo, el total, los hitos pendientes y el retraso de inicio de la cirugía.
+- Los umbrales de las alertas se configuran con `POST /api/institucion/recorrido/{codigo}`.
 
 ## Estructura
 
@@ -126,6 +137,7 @@ backend/                Motor en Python (FastAPI)
     inteligencia/   estimación, política y optimización
     reporte/        informes ya escritos
     simulacion/     jornada sintética
+    recorrido/      hitos del paciente y duración de cada tramo
   tests/            pruebas del motor
   pyproject.toml
   Dockerfile

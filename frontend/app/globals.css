@@ -198,6 +198,10 @@ button { cursor: pointer; }
 .reporte { max-width: 760px; margin: 0 auto; padding: 36px 22px 90px; }
 .reporte h1 { font-family: var(--serif); font-weight: 450; font-size: 48px; margin: 0; }
 .reporte .sub { font-family: var(--serif); font-size: 22px; margin: 6px 0 28px; }
+.reporte .recorrido h2 { font-family: var(--serif); font-weight: 450; font-size: 26px; margin: 0 0 10px; }
+.reporte .recorrido table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.reporte .recorrido th, .reporte .recorrido td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(20, 32, 43, 0.15); }
+.reporte .recorrido .sub { font-size: 16px; margin-top: 10px; }
 .tramo { display: grid; grid-template-columns: 92px 1fr; gap: 14px; padding: 12px 0; }
 .tramo time { font-size: 13px; color: var(--muted); padding-top: 4px; }
 .tramo.anotacion { color: var(--muted); font-family: var(--serif); font-style: italic; }

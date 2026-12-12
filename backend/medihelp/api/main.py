@@ -24,6 +24,7 @@ from medihelp.institucion.servicio import (
     asignar_responsabilidad,
     cambiar_conector,
     asegurar_administradores,
+    configurar_accion,
     crear_persona,
     desactivar_persona,
     delegar,
@@ -42,6 +43,7 @@ from medihelp.inteligencia.servicio import (
 )
 from medihelp.nucleo.modelos import Episodio
 from medihelp.publicacion import crear_publicador
+from medihelp.recorrido.servicio import asegurar_recorrido, configurar_parametro, recorrido
 from medihelp.reloj import RelojSistema, RelojVirtual
 from medihelp.reporte.servicio import leer, serializar
 from medihelp.simulacion.jornada import correr_jornada
@@ -75,6 +77,7 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
                 sembrar(db)
             asegurar_sklearn(db, HOSPITAL_ID)
             asegurar_administradores(db, app.state.reloj)
+            asegurar_recorrido(db, HOSPITAL_ID, app.state.reloj.ahora())
             db.commit()
         finally:
             db.close()
@@ -309,6 +312,7 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
                 "cerrado_en": episodio.cerrado_en,
                 "version_lectura": episodio.estado == "cerrado",
                 "tramos": [serializar(tramo) for tramo in leer(db, episodio_id)],
+                "recorrido": recorrido(db, episodio_id),
                 "estimaciones": [
                     {"horas": pred.valor.get("horas"), "regla": pred.valor.get("regla"), "realidad": pred.realidad}
                     for pred in predicciones
@@ -399,6 +403,33 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
             )
             db.commit()
             return {"meta_ocupacion": hospital.meta_ocupacion, "banda_baja": hospital.banda_baja, "banda_alta": hospital.banda_alta}
+        finally:
+            db.close()
+
+    @app.post("/api/institucion/acciones/{accion}")
+    def institucion_accion(accion: str, cuerpo: dict, request: Request, x_pase: str | None = Header(default=None, alias="X-Pase")):
+        db = abrir_db(request)
+        try:
+            persona = actor(request, db, x_pase)
+            fila = configurar_accion(
+                db, request.app.state.reloj, cuerpo.get("hospital_id", HOSPITAL_ID), persona.id, accion,
+                cuerpo.get("critica"), cuerpo.get("exige_rfid"),
+            )
+            db.commit()
+            return {"accion": fila.accion, "critica": fila.critica, "exige_rfid": fila.exige_rfid}
+        finally:
+            db.close()
+
+    @app.post("/api/institucion/recorrido/{codigo}")
+    def institucion_parametro(codigo: str, cuerpo: dict, request: Request, x_pase: str | None = Header(default=None, alias="X-Pase")):
+        db = abrir_db(request)
+        try:
+            persona = actor(request, db, x_pase)
+            fila = configurar_parametro(
+                db, request.app.state.reloj, cuerpo.get("hospital_id", HOSPITAL_ID), persona.id, codigo, cuerpo["minutos"],
+            )
+            db.commit()
+            return {"codigo": fila.codigo, "minutos": fila.minutos}
         finally:
             db.close()
 

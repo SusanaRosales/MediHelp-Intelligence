@@ -22,6 +22,7 @@ from medihelp.inteligencia.modelos import ModeloVersion
 from medihelp.nucleo.modelos import Episodio, Evento, GemeloEstado, Paciente
 from medihelp.nucleo.motor import foto_de
 from medihelp.nucleo.reglas import CATALOGO, ESTADOS_INICIALES, SERVICIO_A_AREA, TRANSICIONES_INICIALES
+from medihelp.recorrido.servicio import PERSONAL_RECORRIDO, asegurar_recorrido
 from medihelp.tiempo import instante
 
 HOSPITAL_ID = "hosp-demo"
@@ -508,7 +509,14 @@ def sembrar(db) -> None:
         )
     )
     db.flush()
+    asegurar_recorrido(db, HOSPITAL_ID, instante(5, 0))
 
+
+ROSTER += [
+    {"persona_id": pid, "nombre": nombre, "cargo": cargo, "rfid": token}
+    for pid, nombre, cargo, _esp, _area, token, sistema in PERSONAL_RECORRIDO
+    if not sistema
+]
 
 ROSTER_TOKEN = {fila["persona_id"]: fila["rfid"] for fila in ROSTER}
 ROSTER_TOKEN.update({"p-as400": "rfid-as400", "p-db2": "rfid-db2", "p-ble": "rfid-ble"})

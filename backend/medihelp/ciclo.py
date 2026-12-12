@@ -7,6 +7,7 @@ from medihelp.institucion.modelos import EstacionDispositivo, Persona, Recurso
 from medihelp.nucleo.acciones import aplicar
 from medihelp.nucleo.modelos import Episodio, Evento, GemeloEstado
 from medihelp.nucleo.motor import rechazar
+from medihelp.recorrido.servicio import anotar_hito, nota_tramo
 from medihelp.reporte.servicio import agregar as agregar_tramo
 
 
@@ -118,6 +119,10 @@ def ejecutar(db, reloj, publicador, solicitud: SolicitudAccion) -> ResultadoAcci
         solicitud = solicitud.model_copy(update={"recurso_id": recurso.id})
     efecto = aplicar(db, reloj, solicitud, persona, recurso, episodio)
     episodio_id = efecto.episodio_id or (episodio.id if episodio else None)
+    if efecto.resultado == "aplicado" and efecto.evento_id:
+        hito = anotar_hito(db, solicitud, db.get(Evento, efecto.evento_id), episodio_id)
+        if hito is not None and efecto.texto:
+            efecto.texto += nota_tramo(db, hito)
     if episodio_id and efecto.texto:
         agregar_tramo(
             db, reloj,

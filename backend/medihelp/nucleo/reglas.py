@@ -25,19 +25,18 @@ CATALOGO: tuple[AccionBase, ...] = (
     AccionBase("cerrar_limpieza", "Cerrar la limpieza"),
     AccionBase("validar_limpieza", "Validar la inspección de la habitación"),
     AccionBase("iniciar_mantenimiento", "Iniciar mantenimiento"),
-    AccionBase("cerrar_mantenimiento", "Cerrar y validar el mantenimiento", critica=True, exige_rfid=True),
+    AccionBase("cerrar_mantenimiento", "Cerrar y validar el mantenimiento", critica=True),
     AccionBase("programar_cirugia", "Programar una cirugía", tipo_recurso="quirofano"),
     AccionBase(
         "iniciar_cirugia",
         "Iniciar una cirugía asignada",
         critica=True,
-        exige_rfid=True,
         rostro_si_camara=True,
         tipo_recurso="quirofano",
     ),
-    AccionBase("cerrar_cirugia", "Cerrar una cirugía", critica=True, exige_rfid=True, tipo_recurso="quirofano"),
+    AccionBase("cerrar_cirugia", "Cerrar una cirugía", critica=True, tipo_recurso="quirofano"),
     AccionBase("confirmar_anestesia", "Confirmar disponibilidad de anestesia", tipo_recurso="quirofano"),
-    AccionBase("iniciar_anestesia", "Iniciar la participación de anestesia", critica=True, exige_rfid=True, tipo_recurso="quirofano"),
+    AccionBase("iniciar_anestesia", "Iniciar la participación de anestesia", critica=True, tipo_recurso="quirofano"),
     AccionBase("cerrar_anestesia", "Cerrar la participación de anestesia", tipo_recurso="quirofano"),
     AccionBase("registrar_consideracion", "Registrar una consideración del médico sobre la estancia"),
     AccionBase("indicar_alta", "Indicar un alta operativa sin egresar la cama", tipo_recurso="cama"),
@@ -55,7 +54,23 @@ CATALOGO: tuple[AccionBase, ...] = (
     AccionBase("administrar_config", "Administrar personas, responsabilidades y conectores"),
     AccionBase("operar_simulacion", "Correr o reiniciar la jornada de demostración"),
     AccionBase("consultar_cupo", "Consultar el cupo de urgencia de la sede"),
+    # Recorrido del paciente: cada hito es un Evento del núcleo.
+    AccionBase("registrar_llegada", "Registrar la llegada del paciente por portería"),
+    AccionBase("ingresar_preparacion", "Registrar el ingreso a la sala de preparación"),
+    AccionBase("ingresar_quirofano", "Registrar la entrada del paciente al quirófano", tipo_recurso="quirofano"),
+    AccionBase("salir_quirofano", "Registrar la salida del paciente del quirófano", tipo_recurso="quirofano"),
+    AccionBase("ingresar_recuperacion", "Registrar el ingreso a recuperación"),
+    AccionBase("salir_recuperacion", "Registrar la salida de recuperación: ambulatoria u hospitalización"),
+    AccionBase("registrar_alta_medica", "Registrar el alta médica declarada", critica=True),
+    AccionBase("emitir_boleta_salida", "Emitir la boleta de salida"),
+    AccionBase("verificar_facturacion", "Verificar la facturación del episodio"),
+    AccionBase("egreso_enfermeria", "Registrar el egreso de enfermería"),
+    AccionBase("iniciar_traslado", "Registrar el traslado por camillero"),
+    AccionBase("registrar_salida", "Registrar la salida física de la clínica"),
 )
+
+# exige_rfid queda disponible por acción, pero apagado por defecto: una acción
+# crítica pide confirmación explícita y la institución decide si además pide RFID.
 
 ACCIONES = {accion.codigo: accion for accion in CATALOGO}
 
@@ -97,6 +112,8 @@ TRANSICIONES_INICIALES: tuple[tuple[str, str, str, str], ...] = (
     ("quirofano", "confirmar_anestesia", "programado", "programado"),
     ("quirofano", "iniciar_anestesia", "en_cirugia", "en_cirugia"),
     ("quirofano", "compensar", "en_cirugia", "programado"),
+    ("quirofano", "ingresar_quirofano", "programado", "en_preparacion"),
+    ("quirofano", "salir_quirofano", "en_limpieza", "en_limpieza"),
     ("personal", "programar_cirugia", "disponible", "asignado"),
     ("personal", "iniciar_cirugia", "disponible", "en_cirugia"),
     ("personal", "iniciar_cirugia", "asignado", "en_cirugia"),
@@ -165,6 +182,31 @@ BASE_ESTANCIA_HORAS = {
     "pediatria": 36.0,
     "aislamiento": 80.0,
 }
+
+# Catálogo inicial de hitos del recorrido: (codigo, nombre, orden, acciones que lo producen).
+# La semilla lo copia a la institución, que puede editarlo.
+HITOS_INICIALES: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
+    ("porteria", "Portería", 10, ("registrar_llegada",)),
+    ("admision", "Admisiones", 20, ("registrar_paciente", "ingreso_origen")),
+    ("preparacion", "Sala de preparación", 30, ("ingresar_preparacion",)),
+    ("quirofano_entrada", "Entrada al quirófano", 40, ("ingresar_quirofano",)),
+    ("cirugia_inicio", "Inicio de cirugía", 50, ("iniciar_cirugia",)),
+    ("cirugia_fin", "Fin de cirugía", 60, ("cerrar_cirugia",)),
+    ("quirofano_salida", "Salida del quirófano", 70, ("salir_quirofano",)),
+    ("recuperacion", "Recuperación", 80, ("ingresar_recuperacion",)),
+    ("salida_recuperacion", "Salida ambulatoria u hospitalización", 90, ("salir_recuperacion",)),
+    ("alta_medica", "Alta médica", 100, ("registrar_alta_medica", "indicar_alta")),
+    ("boleta_salida", "Boleta de salida", 110, ("emitir_boleta_salida",)),
+    ("facturacion", "Verificación de facturación", 120, ("verificar_facturacion",)),
+    ("egreso_enfermeria", "Egreso de enfermería", 130, ("egreso_enfermeria",)),
+    ("traslado", "Traslado por camillero", 140, ("iniciar_traslado",)),
+    ("salida", "Salida de la clínica", 150, ("registrar_salida",)),
+)
+
+PARAMETROS_INICIALES: tuple[tuple[str, str, int], ...] = (
+    ("margen_inicio_cirugia", "Minutos de tolerancia antes de alertar una cirugía que no inicia", 15),
+    ("alta_sin_salida", "Minutos entre el alta médica y la salida física antes de alertar", 120),
+)
 
 ACCIONES_CON_ASIGNACION = {
     "iniciar_cirugia": "cirujano",

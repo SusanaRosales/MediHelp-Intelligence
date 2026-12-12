@@ -17,6 +17,7 @@ from medihelp.nucleo.motor import (
     transicion_permitida,
 )
 from medihelp.nucleo.reglas import SERVICIO_A_AREA
+from medihelp.recorrido.servicio import hito_de_accion, hito_registrado
 from medihelp.tiempo import horas_entre
 
 
@@ -118,7 +119,10 @@ def _recurso_codigo(db, hospital_id: str, codigo: str | None) -> Recurso | None:
     return db.query(Recurso).filter_by(hospital_id=hospital_id, codigo=codigo).one_or_none()
 
 
-def _abrir_episodio(db, reloj, solicitud, alias: str, identificador: str, servicio: str, motivo: str, avalada: bool, episodio_id: str | None):
+def _abrir_episodio(
+    db, reloj, solicitud, alias: str, identificador: str, servicio: str, motivo: str, avalada: bool,
+    episodio_id: str | None, *, reusar: bool = True,
+):
     paciente = (
         db.query(Paciente)
         .filter_by(hospital_id=solicitud.hospital_id, identificador=identificador)
@@ -132,9 +136,28 @@ def _abrir_episodio(db, reloj, solicitud, alias: str, identificador: str, servic
         db.flush()
     else:
         paciente.alias = alias or paciente.alias
+    area_codigo, tipo_cama = SERVICIO_A_AREA.get(servicio, ("medicina", "general"))
+    if reusar:
+        # Si el paciente ya entró por portería, admisiones continúa ese mismo episodio.
+        en_porteria = (
+            db.query(Episodio)
+            .filter_by(hospital_id=solicitud.hospital_id, paciente_id=paciente.id, estado="en_porteria")
+            .order_by(Episodio.abierto_en.desc())
+            .first()
+        )
+        if en_porteria is not None:
+            area = db.query(Area).filter_by(hospital_id=solicitud.hospital_id, codigo=area_codigo).one()
+            en_porteria.alias_paciente = paciente.alias
+            en_porteria.servicio = servicio
+            en_porteria.motivo_operativo = motivo
+            en_porteria.tipo_cama = tipo_cama
+            en_porteria.area_id = area.id
+            en_porteria.avalada = avalada
+            en_porteria.estado = "esperando_cama" if avalada else "en_valoracion"
+            db.flush()
+            return en_porteria
     previos = db.query(Episodio).filter_by(paciente_id=paciente.id, estado="cerrado").all()
     reingreso = any(previo.motivo_operativo == motivo and motivo for previo in previos)
-    area_codigo, tipo_cama = SERVICIO_A_AREA.get(servicio, ("medicina", "general"))
     area = db.query(Area).filter_by(hospital_id=solicitud.hospital_id, codigo=area_codigo).one()
     elegido = episodio_id or f"EP-{nuevo_id()[:8].upper()}"
     if db.get(Episodio, elegido) is not None:
@@ -156,6 +179,12 @@ def _abrir_episodio(db, reloj, solicitud, alias: str, identificador: str, servic
     db.add(episodio)
     db.flush()
     return episodio
+
+
+def _es_previo(episodio: Episodio, reloj) -> bool:
+    from medihelp.tiempo import asegurar
+
+    return asegurar(episodio.abierto_en) < asegurar(reloj.ahora())
 
 
 def _evento_sin_gemelo(db, reloj, solicitud, persona, episodio_id, texto, clase, carga=None) -> Efecto:
@@ -195,8 +224,13 @@ def registrar_paciente(db, reloj, solicitud, persona, recurso, episodio) -> Efec
     nuevo = _abrir_episodio(
         db, reloj, solicitud, alias, identificador, servicio, motivo, False, datos.get("episodio_id"),
     )
+    continua = nuevo.abierto_en is not None and _es_previo(nuevo, reloj)
     texto = (
-        f"Paciente {nuevo.alias_paciente} registrada. Se abre el episodio {nuevo.id}."
+        (
+            f"Paciente {nuevo.alias_paciente} registrada en admisiones. Continúa el episodio {nuevo.id}, abierto en portería."
+            if continua
+            else f"Paciente {nuevo.alias_paciente} registrada. Se abre el episodio {nuevo.id}."
+        )
         + (" Reingreso por el mismo motivo operativo." if nuevo.reingreso else "")
     )
     return _evento_sin_gemelo(db, reloj, solicitud, persona, nuevo.id, texto, "hecho")
@@ -896,6 +930,178 @@ def equipo_visto(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
     return _primario(db, reloj, solicitud, persona, equipo, "disponible", None, texto)
 
 
+# --- Recorrido del paciente --------------------------------------------------------------
+
+def _obstaculo_hito(db, solicitud, episodio: Episodio | None) -> str | None:
+    if episodio is None:
+        return "Hay que indicar el episodio del paciente."
+    if episodio.estado == "cerrado":
+        return "El episodio ya está cerrado."
+    fila = hito_de_accion(db, episodio.hospital_id, solicitud.accion)
+    if fila is not None and hito_registrado(db, episodio.id, fila.codigo) is not None:
+        return f"El hito «{fila.nombre}» ya está registrado en el episodio {episodio.id}."
+    return None
+
+
+def registrar_llegada(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+    datos = solicitud.datos
+    alias = (datos.get("alias") or "").strip()
+    identificador = (datos.get("identificador") or "").strip()
+    servicio = datos.get("servicio") or "medicina_interna"
+    motivo = datos.get("motivo_operativo") or servicio.replace("_", " ")
+    if not alias or not identificador:
+        return _rechazo(db, reloj, solicitud, persona, "La llegada necesita el alias y el identificador.", recurso, None)
+    abierto = (
+        db.query(Episodio)
+        .join(Paciente, Paciente.id == Episodio.paciente_id)
+        .filter(
+            Episodio.hospital_id == solicitud.hospital_id,
+            Paciente.identificador == identificador,
+            Episodio.estado != "cerrado",
+        )
+        .first()
+    )
+    if abierto is not None:
+        return _rechazo(
+            db, reloj, solicitud, persona,
+            f"El paciente ya tiene el episodio {abierto.id} abierto.", recurso, abierto.id,
+        )
+    nuevo = _abrir_episodio(
+        db, reloj, solicitud, alias, identificador, servicio, motivo, False, datos.get("episodio_id"), reusar=False,
+    )
+    nuevo.estado = "en_porteria"
+    texto = f"Llega {nuevo.alias_paciente} por portería. Se abre el episodio {nuevo.id}."
+    return _evento_sin_gemelo(db, reloj, solicitud, persona, nuevo.id, texto, "hecho")
+
+
+def _hito_sin_gemelo(texto_de):
+    def manejador(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+        episodio = episodio or _episodio_de(db, solicitud)
+        motivo = _obstaculo_hito(db, solicitud, episodio)
+        if motivo:
+            return _rechazo(db, reloj, solicitud, persona, motivo, recurso, episodio.id if episodio else None)
+        texto = texto_de(persona, episodio, solicitud)
+        return _evento_sin_gemelo(
+            db, reloj, solicitud, persona, episodio.id, texto, "hecho",
+            {k: solicitud.datos[k] for k in ("destino",) if solicitud.datos.get(k)},
+        )
+
+    return manejador
+
+
+ingresar_preparacion = _hito_sin_gemelo(
+    lambda persona, ep, _s: f"{ep.alias_paciente} ingresa a la sala de preparación. Registra {persona.nombre}."
+)
+ingresar_recuperacion = _hito_sin_gemelo(
+    lambda persona, ep, _s: f"{ep.alias_paciente} ingresa a recuperación. Registra {persona.nombre}."
+)
+emitir_boleta_salida = _hito_sin_gemelo(
+    lambda persona, ep, _s: f"{persona.nombre} emite la boleta de salida del episodio {ep.id}."
+)
+verificar_facturacion = _hito_sin_gemelo(
+    lambda persona, ep, _s: f"{persona.nombre} verifica la facturación del episodio {ep.id}."
+)
+egreso_enfermeria = _hito_sin_gemelo(
+    lambda persona, ep, _s: f"{persona.nombre} registra el egreso de enfermería de {ep.alias_paciente}."
+)
+iniciar_traslado = _hito_sin_gemelo(
+    lambda persona, ep, _s: f"{persona.nombre} inicia el traslado de {ep.alias_paciente} hacia la salida."
+)
+
+
+def salir_recuperacion(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+    destino = solicitud.datos.get("destino")
+    if destino not in {"ambulatorio", "hospitalizacion"}:
+        return _rechazo(
+            db, reloj, solicitud, persona,
+            "La salida de recuperación indica el destino: ambulatorio u hospitalización.",
+            recurso, episodio.id if episodio else solicitud.episodio_id,
+        )
+    legible = "salida ambulatoria" if destino == "ambulatorio" else "hospitalización"
+    return _hito_sin_gemelo(
+        lambda p, ep, _s: f"{ep.alias_paciente} sale de recuperación hacia {legible}. Registra {p.nombre}."
+    )(db, reloj, solicitud, persona, recurso, episodio)
+
+
+def registrar_alta_medica(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+    episodio = episodio or _episodio_de(db, solicitud)
+    motivo = _obstaculo_hito(db, solicitud, episodio)
+    if motivo:
+        return _rechazo(db, reloj, solicitud, persona, motivo, recurso, episodio.id if episodio else None)
+    if episodio.alta_indicada_en is None:
+        episodio.alta_indicada_en = reloj.ahora()
+    texto = (
+        f"{persona.nombre} declara el alta médica de {episodio.alias_paciente}. "
+        "La salida física todavía no está registrada."
+    )
+    return _evento_sin_gemelo(db, reloj, solicitud, persona, episodio.id, texto, "hecho")
+
+
+def registrar_salida(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+    episodio = episodio or _episodio_de(db, solicitud)
+    motivo = _obstaculo_hito(db, solicitud, episodio)
+    if motivo:
+        return _rechazo(db, reloj, solicitud, persona, motivo, recurso, episodio.id if episodio else None)
+    if episodio.estado == "hospitalizado" and episodio.cama_id:
+        cama = db.get(Recurso, episodio.cama_id)
+        texto = (
+            f"{episodio.alias_paciente} sale de la clínica. La cama {cama.codigo if cama else ''} "
+            "se libera con el registro del egreso."
+        )
+    else:
+        episodio.estado = "cerrado"
+        episodio.cerrado_en = reloj.ahora()
+        texto = f"{episodio.alias_paciente} sale de la clínica. El episodio {episodio.id} se cierra."
+    return _evento_sin_gemelo(db, reloj, solicitud, persona, episodio.id, texto, "hecho")
+
+
+def _quirofano_del(db, solicitud, recurso, episodio, estados) -> tuple[Recurso | None, Episodio | None]:
+    if recurso is not None and recurso.tipo == "quirofano":
+        quirofano = recurso
+    elif episodio is not None:
+        programa = (
+            db.query(ProgramacionCirugia)
+            .filter(ProgramacionCirugia.episodio_id == episodio.id, ProgramacionCirugia.estado.in_(estados))
+            .order_by(ProgramacionCirugia.inicio_previsto.desc())
+            .first()
+        )
+        quirofano = db.get(Recurso, programa.quirofano_id) if programa else None
+    else:
+        quirofano = None
+    if episodio is None and quirofano is not None:
+        gemelo = _gemelo(db, quirofano)
+        episodio = db.get(Episodio, gemelo.episodio_id) if gemelo.episodio_id else None
+    return quirofano, episodio
+
+
+def ingresar_quirofano(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+    episodio = episodio or _episodio_de(db, solicitud)
+    quirofano, episodio = _quirofano_del(db, solicitud, recurso, episodio, ["programada"])
+    if quirofano is None:
+        return _rechazo(db, reloj, solicitud, persona, "No hay un quirófano programado para el episodio.", recurso, None)
+    motivo = _obstaculo_hito(db, solicitud, episodio)
+    if motivo:
+        return _rechazo(db, reloj, solicitud, persona, motivo, quirofano, episodio.id if episodio else None)
+    texto = (
+        f"{episodio.alias_paciente} entra al quirófano {quirofano.codigo}. "
+        "El quirófano pasa de programado a en preparación."
+    )
+    return _primario(db, reloj, solicitud, persona, quirofano, "en_preparacion", episodio.id, texto)
+
+
+def salir_quirofano(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+    episodio = episodio or _episodio_de(db, solicitud)
+    quirofano, episodio = _quirofano_del(db, solicitud, recurso, episodio, ["cerrada"])
+    if quirofano is None:
+        return _rechazo(db, reloj, solicitud, persona, "No hay una cirugía cerrada para el episodio.", recurso, None)
+    motivo = _obstaculo_hito(db, solicitud, episodio)
+    if motivo:
+        return _rechazo(db, reloj, solicitud, persona, motivo, quirofano, episodio.id if episodio else None)
+    gemelo = _gemelo(db, quirofano)
+    texto = f"{episodio.alias_paciente} sale del quirófano {quirofano.codigo}."
+    return _primario(db, reloj, solicitud, persona, quirofano, gemelo.estado, episodio.id, texto)
+
+
 _MANEJADORES = {
     "registrar_paciente": registrar_paciente,
     "avalar_hospitalizacion": avalar_hospitalizacion,
@@ -924,4 +1130,16 @@ _MANEJADORES = {
     "compensar": compensar,
     "incorporar_censo": incorporar_censo,
     "equipo_visto": equipo_visto,
+    "registrar_llegada": registrar_llegada,
+    "ingresar_preparacion": ingresar_preparacion,
+    "ingresar_quirofano": ingresar_quirofano,
+    "salir_quirofano": salir_quirofano,
+    "ingresar_recuperacion": ingresar_recuperacion,
+    "salir_recuperacion": salir_recuperacion,
+    "registrar_alta_medica": registrar_alta_medica,
+    "emitir_boleta_salida": emitir_boleta_salida,
+    "verificar_facturacion": verificar_facturacion,
+    "egreso_enfermeria": egreso_enfermeria,
+    "iniciar_traslado": iniciar_traslado,
+    "registrar_salida": registrar_salida,
 }

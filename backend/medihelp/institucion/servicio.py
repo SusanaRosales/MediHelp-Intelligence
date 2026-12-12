@@ -21,6 +21,7 @@ from medihelp.institucion.modelos import (
 )
 from medihelp.nucleo.modelos import Evento, GemeloEstado
 from medihelp.nucleo.motor import foto_de
+from medihelp.recorrido.modelos import ParametroRecorrido
 
 
 def _bitacora(db, reloj, hospital_id: str, autor: Persona | None, entidad: str, entidad_id: str, anterior, nuevo) -> None:
@@ -452,6 +453,25 @@ def cambiar_conector(db, reloj, hospital_id: str, actor_id: str, tipo: str, esta
     return conector
 
 
+def configurar_accion(
+    db, reloj, hospital_id: str, actor_id: str, accion: str,
+    critica: bool | None = None, exige_rfid: bool | None = None,
+) -> Responsabilidad:
+    """Criticidad y confirmación RFID por acción. RFID es opcional: la institución lo enciende o lo apaga."""
+    actor = exigir_administracion(db, reloj, hospital_id, actor_id)
+    fila = db.query(Responsabilidad).filter_by(hospital_id=hospital_id, accion=accion).one_or_none()
+    if fila is None:
+        raise ErrorOperativo("Esa acción no está configurada en la institución.")
+    anterior = {"critica": fila.critica, "exige_rfid": fila.exige_rfid}
+    if critica is not None:
+        fila.critica = bool(critica)
+    if exige_rfid is not None:
+        fila.exige_rfid = bool(exige_rfid)
+    _bitacora(db, reloj, hospital_id, actor, "accion", fila.id, anterior, {"critica": fila.critica, "exige_rfid": fila.exige_rfid})
+    db.flush()
+    return fila
+
+
 ADMINISTRADORES = (
     ("p-dev-ascendra", "dev-Ascendra", "CC-DEV-ASC", "dev-Ascendra"),
     ("p-dev-paez", "dev-Paez", "CC-DEV-PAE", "dev-Paez"),
@@ -660,6 +680,15 @@ def panorama(db, hospital_id: str) -> dict:
         "piso_holgura": hospital.piso_holgura,
         "areas": areas,
         "catalogo": catalogo,
+        "acciones_criticas": [
+            {"accion": fila.accion, "critica": fila.critica, "exige_rfid": fila.exige_rfid}
+            for fila in db.query(Responsabilidad).filter_by(hospital_id=hospital_id, activa=True).order_by(Responsabilidad.accion)
+            if fila.critica or fila.exige_rfid
+        ],
+        "parametros_recorrido": [
+            {"codigo": fila.codigo, "descripcion": fila.descripcion, "minutos": fila.minutos}
+            for fila in db.query(ParametroRecorrido).filter_by(hospital_id=hospital_id).order_by(ParametroRecorrido.codigo)
+        ],
         "personas": personas,
         "delegaciones": delegaciones,
         "conectores": conectores,

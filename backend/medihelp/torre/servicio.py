@@ -6,9 +6,11 @@ from medihelp.contratos import Alerta, CamaPlano, Ocupacion, RespuestaCupo, Resu
 from medihelp.institucion.modelos import Area, Conector, EstacionDispositivo, EstadoOperativo, Hospital, Persona, Recurso
 from medihelp.inteligencia.servicio import ultima_ocupacion
 from medihelp.inteligencia.modelos import Prediccion, Recomendacion
-from medihelp.nucleo.modelos import Episodio, Evento, GemeloEstado
+from medihelp.nucleo.modelos import Episodio, Evento, GemeloEstado, ProgramacionCirugia
+from medihelp.recorrido.modelos import HitoEpisodio
+from medihelp.recorrido.servicio import parametro
 from medihelp.nucleo.ocupacion import camas_contables, ocupacion_hospital
-from medihelp.tiempo import turno_de, turno_legible
+from medihelp.tiempo import asegurar, turno_de, turno_legible
 
 
 def _nombre_estado(db, hospital_id: str, tipo: str, codigo: str) -> str:
@@ -55,6 +57,106 @@ def _areas(db, hospital_id: str) -> list[dict]:
     return salida
 
 
+def _minutos(delta: timedelta) -> int:
+    return int(delta.total_seconds() // 60)
+
+
+def _alertas_quirofano(db, ahora, hospital_id: str) -> list[Alerta]:
+    """Compara la hora programada con el hito real de inicio de cirugía."""
+    margen = timedelta(minutes=parametro(db, hospital_id, "margen_inicio_cirugia"))
+    alertas: list[Alerta] = []
+    programas = (
+        db.query(ProgramacionCirugia)
+        .filter(
+            ProgramacionCirugia.hospital_id == hospital_id,
+            ProgramacionCirugia.estado.in_(["programada", "en_curso"]),
+        )
+        .order_by(ProgramacionCirugia.inicio_previsto)
+        .all()
+    )
+    for programa in programas:
+        previsto = asegurar(programa.inicio_previsto)
+        quirofano = db.get(Recurso, programa.quirofano_id)
+        codigo = quirofano.codigo if quirofano else "el quirófano"
+        if programa.estado == "programada":
+            atraso = ahora - previsto
+            if atraso > margen:
+                alertas.append(
+                    Alerta(
+                        codigo="cirugia_sin_iniciar",
+                        texto=(
+                            f"La cirugía programada en {codigo} a las {previsto.strftime('%H:%M')} no ha iniciado. "
+                            f"Lleva {_minutos(atraso)} min de retraso."
+                        ),
+                        hora=previsto,
+                        recurso_id=programa.quirofano_id,
+                        severidad="aviso",
+                    )
+                )
+            continue
+        if not programa.episodio_id:
+            continue
+        inicio = (
+            db.query(HitoEpisodio)
+            .filter_by(episodio_id=programa.episodio_id, hito_codigo="cirugia_inicio")
+            .one_or_none()
+        )
+        if inicio is None:
+            continue
+        real = asegurar(inicio.ocurrido_en)
+        if real - previsto > margen:
+            alertas.append(
+                Alerta(
+                    codigo="cirugia_inicio_tardio",
+                    texto=(
+                        f"La cirugía en {codigo} inició a las {real.strftime('%H:%M')}, "
+                        f"{_minutos(real - previsto)} min después de lo programado ({previsto.strftime('%H:%M')})."
+                    ),
+                    hora=real,
+                    recurso_id=programa.quirofano_id,
+                    severidad="espera",
+                )
+            )
+    return alertas
+
+
+def _alertas_alta(db, ahora, hospital_id: str) -> list[Alerta]:
+    """Alta médica declarada y paciente que sigue sin salida física."""
+    umbral = timedelta(minutes=parametro(db, hospital_id, "alta_sin_salida"))
+    salidas = {
+        fila.episodio_id
+        for fila in db.query(HitoEpisodio).filter_by(hospital_id=hospital_id, hito_codigo="salida")
+    }
+    alertas: list[Alerta] = []
+    altas = (
+        db.query(HitoEpisodio)
+        .filter_by(hospital_id=hospital_id, hito_codigo="alta_medica")
+        .order_by(HitoEpisodio.ocurrido_en)
+        .all()
+    )
+    for alta in altas:
+        if alta.episodio_id in salidas:
+            continue
+        episodio = db.get(Episodio, alta.episodio_id)
+        if episodio is None or episodio.estado == "cerrado":
+            continue
+        momento = asegurar(alta.ocurrido_en)
+        if ahora - momento > umbral:
+            alertas.append(
+                Alerta(
+                    codigo="alta_sin_salida",
+                    texto=(
+                        f"{episodio.alias_paciente} tiene alta médica desde las {momento.strftime('%H:%M')} "
+                        f"y sigue sin salida física ({_minutos(ahora - momento)} min)."
+                    ),
+                    hora=momento,
+                    recurso_id=episodio.cama_id,
+                    severidad="espera",
+                )
+            )
+    return alertas
+
+
 def _alertas(db, reloj, hospital_id: str, areas: list[dict]) -> list[Alerta]:
     ahora = reloj.ahora()
     hospital = db.get(Hospital, hospital_id)
@@ -78,6 +180,8 @@ def _alertas(db, reloj, hospital_id: str, areas: list[dict]) -> list[Alerta]:
                     severidad="espera",
                 )
             )
+    alertas.extend(_alertas_quirofano(db, ahora, hospital_id))
+    alertas.extend(_alertas_alta(db, ahora, hospital_id))
     umbral = {
         "cama": hospital.minutos_limpieza_cama,
         "quirofano": hospital.minutos_limpieza_quirofano,
@@ -142,6 +246,8 @@ def _alertas(db, reloj, hospital_id: str, areas: list[dict]) -> list[Alerta]:
                     severidad="aviso",
                 )
             )
+    # Primero los avisos: el recorte no debe dejar fuera una cirugía que no inicia.
+    alertas.sort(key=lambda alerta: alerta.severidad != "aviso")
     return alertas[:12]
 
 

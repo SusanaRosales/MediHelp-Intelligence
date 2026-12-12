@@ -119,6 +119,7 @@ portería → admisiones → sala de preparación → quirófano (entrada del pa
 - Cada hito es un evento del núcleo. Lo produce una acción del catálogo, con su permiso, o una lectura RFID de un punto de control (`origen: rfid`, con `punto`).
 - El hito guarda la hora, la fuente, el canal, la confianza y si fue automático o manual. El catálogo de hitos es configurable por institución.
 - `GET /api/reporte/{episodio}` incluye el campo `recorrido`, con los hitos, la duración de cada tramo, el total, los hitos pendientes y el retraso de inicio de la cirugía.
+- La torre alerta cuando una cirugía programada no ha iniciado y ya pasó el margen (`margen_inicio_cirugia`, 15 min por defecto), cuando una cirugía inició más tarde que ese margen y cuando un alta médica lleva más de `alta_sin_salida` minutos (120 por defecto) sin salida física.
 - Los umbrales de las alertas se configuran con `POST /api/institucion/recorrido/{codigo}`.
 
 ## Estructura

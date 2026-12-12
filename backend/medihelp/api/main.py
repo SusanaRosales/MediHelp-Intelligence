@@ -46,7 +46,7 @@ from medihelp.publicacion import crear_publicador
 from medihelp.recorrido.servicio import asegurar_recorrido, configurar_parametro, recorrido
 from medihelp.reloj import RelojSistema, RelojVirtual
 from medihelp.reporte.servicio import leer, serializar
-from medihelp.simulacion.jornada import correr_jornada
+from medihelp.simulacion.jornada import correr_jornada, correr_recorridos
 from medihelp.tiempo import instante
 from medihelp.torre.servicio import cupo, detalle, dispositivos, listar_gemelos, plano, resumen
 
@@ -572,6 +572,29 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
             persona = actor(request, db, x_pase)
             _exigir_simulacion(db, request, persona.id)
             resultado = correr_jornada(db, request.app.state.reloj, request.app.state.publicador)
+            db.commit()
+            return resultado
+        finally:
+            db.close()
+
+    @app.post("/api/simulacion/recorridos")
+    def simulacion_recorridos(
+        request: Request, cuerpo: dict | None = None, x_pase: str | None = Header(default=None, alias="X-Pase"),
+    ):
+        db = abrir_db(request)
+        try:
+            persona = actor(request, db, x_pase)
+            _exigir_simulacion(db, request, persona.id)
+            cuerpo = cuerpo or {}
+            reloj = request.app.state.reloj
+            # El recorrido corre en el primer día que el reloj todavía no alcanzó.
+            dia = cuerpo.get("dia")
+            if dia is None:
+                dia = 0 if reloj.ahora() <= instante(6, 40) else (reloj.ahora() - instante(0, 0)).days + 1
+            resultado = correr_recorridos(
+                db, reloj, request.app.state.publicador,
+                pacientes=int(cuerpo.get("pacientes") or 12), semilla=int(cuerpo.get("semilla") or 7), dia=int(dia),
+            )
             db.commit()
             return resultado
         finally:

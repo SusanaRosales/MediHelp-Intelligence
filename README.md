@@ -121,6 +121,7 @@ portería → admisiones → sala de preparación → quirófano (entrada del pa
 - `GET /api/reporte/{episodio}` incluye el campo `recorrido`, con los hitos, la duración de cada tramo, el total, los hitos pendientes y el retraso de inicio de la cirugía.
 - La torre alerta cuando una cirugía programada no ha iniciado y ya pasó el margen (`margen_inicio_cirugia`, 15 min por defecto), cuando una cirugía inició más tarde que ese margen y cuando un alta médica lleva más de `alta_sin_salida` minutos (120 por defecto) sin salida física.
 - Los umbrales de las alertas se configuran con `POST /api/institucion/recorrido/{codigo}`.
+- `POST /api/simulacion/recorridos` (permiso de simulación) genera recorridos completos con datos sintéticos. Los tiempos por tramo son realistas: hay cirugías que empiezan tarde, retrasos que pasan a la siguiente cirugía del mismo quirófano, esperas largas de facturación y pacientes hospitalizados que salen al día siguiente. Con la misma semilla, los tiempos se repiten.
 
 ## Estructura
 

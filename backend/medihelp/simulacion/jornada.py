@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import random
+from datetime import timedelta
+
 from medihelp.conexion.servicio import incorporar
 from medihelp.contratos import SolicitudAccion
 from medihelp.ciclo import ejecutar
@@ -11,6 +14,7 @@ from medihelp.inteligencia.modelos import Prediccion, Recomendacion
 from medihelp.inteligencia.servicio import decidir, recalcular
 from medihelp.nucleo.modelos import Episodio, GemeloEstado
 from medihelp.nucleo.ocupacion import ocupacion_hospital
+from medihelp.recorrido.servicio import parametro
 from medihelp.tiempo import instante
 
 
@@ -384,3 +388,276 @@ def correr_jornada(db, reloj, publicador=None) -> dict:
         for pred in db.query(Prediccion).filter_by(episodio_id="EP-10442", tipo="estancia").order_by(Prediccion.calculado_en)
     ]
     return {"episodio_id": "EP-10442", "cama": "C-3-214", "horas_estimadas": horas, "ocupadas": _ocupadas(db)}
+
+
+# --- Recorridos completos del paciente (fase 1: tiempos) -------------------------------------
+
+QUIROFANOS_RECORRIDO = (("QX-1", "p-mejia"), ("QX-3", "p-arango"), ("QX-4", "p-perez"))
+
+
+def _min(rng: random.Random, bajo: float, alto: float, moda: float | None = None) -> timedelta:
+    valor = rng.triangular(bajo, alto, moda if moda is not None else (bajo + alto) / 2)
+    return timedelta(minutes=round(valor))
+
+
+# Quien consintió el rostro lo presenta en la estación del bloque, que tiene la cámara encendida.
+ROSTROS_SINTETICOS = {"p-perez": "rostro-perez"}
+
+
+def _rostro(persona_id: str) -> dict:
+    senal = ROSTROS_SINTETICOS.get(persona_id)
+    return {"senal_rostro": senal} if senal else {}
+
+
+class _Agenda:
+    """Línea de tiempo de la simulación. Se ejecuta en orden de hora; a igual hora, en orden de alta."""
+
+    def __init__(self) -> None:
+        self._pasos: list[tuple] = []
+
+    def en(self, cuando, paso) -> None:
+        self._pasos.append((cuando, len(self._pasos), paso))
+
+    def correr(self, reloj, hasta=None) -> None:
+        for cuando, _orden, paso in sorted(self._pasos, key=lambda fila: (fila[0], fila[1])):
+            if hasta is not None and cuando > hasta:
+                break
+            reloj.fijar(cuando)
+            paso()
+        if hasta is not None:
+            reloj.fijar(hasta)
+
+
+def _rfid_punto(db, reloj, pub, punto: str, clave: str, **crudo):
+    resultado = incorporar(
+        db, reloj, pub, HOSPITAL_ID, "rfid",
+        {"clave": clave, "hora": reloj.ahora().isoformat(), "punto": punto, **crudo},
+    )
+    _exigir(resultado, f"RFID {punto}")
+    return resultado
+
+
+def _camas_cirugia_por_limpiar(db):
+    area = db.query(Area).filter_by(hospital_id=HOSPITAL_ID, codigo="cirugia").one()
+    return (
+        db.query(Recurso, GemeloEstado)
+        .join(GemeloEstado, GemeloEstado.recurso_id == Recurso.id)
+        .filter(
+            Recurso.hospital_id == HOSPITAL_ID,
+            Recurso.area_id == area.id,
+            Recurso.tipo == "cama",
+            GemeloEstado.estado.in_(["pendiente_limpieza", "en_limpieza"]),
+        )
+        .order_by(Recurso.codigo)
+        .all()
+    )
+
+
+def correr_recorridos(
+    db, reloj, publicador=None, pacientes: int = 12, semilla: int = 7, dia: int = 0, hasta=None,
+) -> dict:
+    """Recorridos completos sintéticos: portería → … → salida, con retrasos de cirugía y esperas de facturación.
+
+    Con `hasta`, la jornada se detiene a esa hora: sirve para ver las alertas mientras ocurren.
+    """
+    pub = publicador
+    rng = random.Random(semilla)
+    base = instante(6, 40, dia=dia)
+    if reloj.ahora() > base:
+        raise ErrorOperativo("El reloj ya pasó el inicio de ese día. Elija un día posterior.")
+    for codigo, _cirujano in QUIROFANOS_RECORRIDO:
+        _recurso, gemelo = _cama(db, codigo)
+        if gemelo.estado != "disponible":
+            raise ErrorOperativo(f"El quirófano {codigo} no está disponible para la simulación.")
+
+    agenda = _Agenda()
+    episodios: dict[int, str] = {}
+    camas: dict[int, str] = {}
+    ultima = {"salida": None}
+
+    # Las camas de cirugía pendientes de aseo se limpian antes del bloque: así hay oferta para hospitalizar.
+    por_limpiar = _camas_cirugia_por_limpiar(db)
+    for indice, (cama, gemelo) in enumerate(por_limpiar):
+        if gemelo.estado == "pendiente_limpieza":
+            agenda.en(base + timedelta(minutes=2), lambda cama=cama: _actuar(
+                db, reloj, pub, "p-diaz", "iniciar_limpieza", f"aseo {cama.codigo}",
+                recurso_id=cama.id, fuente="estacion", dispositivo_id="est-aseo-bloque",
+            ))
+        agenda.en(base + timedelta(minutes=25 + indice), lambda cama=cama: _actuar(
+            db, reloj, pub, "p-diaz", "cerrar_limpieza", f"fin aseo {cama.codigo}",
+            recurso_id=cama.id, fuente="estacion", dispositivo_id="est-aseo-bloque",
+        ))
+    cupos_hospitalizacion = len(por_limpiar) + len(_disponibles(db, "cirugia"))
+
+    plan = []
+    por_quirofano = {codigo: [] for codigo, _c in QUIROFANOS_RECORRIDO}
+    for n in range(1, pacientes + 1):
+        codigo, cirujano = QUIROFANOS_RECORRIDO[(n - 1) % len(QUIROFANOS_RECORRIDO)]
+        por_quirofano[codigo].append((n, cirujano))
+
+    for codigo, casos in por_quirofano.items():
+        quirofano, _gemelo = _cama(db, codigo)
+        listo = base + timedelta(minutes=10)
+        previsto = instante(7, 30, dia=dia)
+        for n, cirujano in casos:
+            duracion = rng.choice([45, 60, 75, 90, 120])
+            tarde = rng.random() < 0.30
+            retraso = _min(rng, 15, 60, 25) if tarde else _min(rng, 0, 8, 2)
+            anestesia = _min(rng, 10, 25, 15)
+            inicio = max(previsto + retraso, listo + timedelta(minutes=1) + anestesia)
+            entrada = inicio - anestesia
+            preparacion = previsto - timedelta(minutes=10) - _min(rng, 30, 90, 45)
+            admision = preparacion - _min(rng, 20, 60, 30)
+            porteria = admision - _min(rng, 5, 25, 10)
+            fin = inicio + timedelta(minutes=round(duracion * rng.uniform(0.8, 1.2)))
+            salida_qx = fin + _min(rng, 5, 15, 8)
+            aseo_inicio = salida_qx + _min(rng, 2, 6, 3)
+            aseo_fin = aseo_inicio + _min(rng, 20, 35, 25)
+            recuperacion = salida_qx + _min(rng, 2, 8, 4)
+            salida_recuperacion = recuperacion + _min(rng, 45, 120, 70)
+            hospitaliza = rng.random() < 0.30 and cupos_hospitalizacion > 0
+            if hospitaliza:
+                cupos_hospitalizacion -= 1
+                alta = instante(10, 0, dia=dia + 1) + _min(rng, 0, 120, 40)
+            else:
+                alta = salida_recuperacion + _min(rng, 10, 40, 20)
+            boleta = alta + _min(rng, 10, 30, 15)
+            espera_larga = rng.random() < 0.25
+            facturacion = boleta + (_min(rng, 60, 180, 90) if espera_larga else _min(rng, 15, 55, 30))
+            egreso_enf = facturacion + _min(rng, 10, 30, 15)
+            traslado = egreso_enf + _min(rng, 5, 25, 10)
+            salida = traslado + _min(rng, 5, 15, 8)
+            plan.append({
+                "n": n, "quirofano": codigo, "previsto": previsto, "inicio": inicio, "hospitaliza": hospitaliza,
+                "espera_facturacion": (facturacion - boleta).total_seconds() / 60,
+            })
+
+            identificador = f"PAC-REC-{dia}-{n}"
+            alias = f"Recorrido sintético {n}"
+
+            def llegada(n=n, identificador=identificador, alias=alias):
+                resultado = _rfid_punto(
+                    db, reloj, pub, "porteria", f"rec-{dia}-{n}-porteria",
+                    carga={"alias": alias, "identificador": identificador, "servicio": "cirugia_general",
+                           "motivo_operativo": "cirugia general"},
+                )
+                episodios[n] = resultado.episodio_id
+
+            agenda.en(porteria, llegada)
+            agenda.en(admision, lambda identificador=identificador, alias=alias: _actuar(
+                db, reloj, pub, "p-castro", "registrar_paciente", f"admisión {alias}",
+                fuente="estacion", dispositivo_id="est-admisiones",
+                datos={"alias": alias, "identificador": identificador, "servicio": "cirugia_general",
+                       "motivo_operativo": "cirugia general"},
+            ))
+            agenda.en(listo + timedelta(minutes=1), lambda n=n, codigo=codigo, cirujano=cirujano, previsto=previsto, duracion=duracion: _exigir(
+                incorporar(
+                    db, reloj, pub, HOSPITAL_ID, "as400",
+                    {
+                        "movimiento": "cirugia",
+                        "hora": reloj.ahora().isoformat(),
+                        "clave": f"rec-{dia}-{n}-programa",
+                        "carga": {
+                            "quirofano_codigo": codigo, "cirujano_id": cirujano, "episodio_id": episodios[n],
+                            "inicio": previsto.isoformat(), "duracion_minutos": duracion,
+                        },
+                    },
+                ),
+                f"programar {codigo}",
+            ))
+            agenda.en(preparacion, lambda n=n: _rfid_punto(
+                db, reloj, pub, "preparacion", f"rec-{dia}-{n}-preparacion", episodio_id=episodios[n],
+            ))
+            agenda.en(entrada, lambda n=n, quirofano=quirofano: _actuar(
+                db, reloj, pub, "p-lozano", "ingresar_quirofano", "entrada qx",
+                recurso_id=quirofano.id, episodio_id=episodios[n], fuente="estacion", dispositivo_id="est-bloque",
+            ))
+            agenda.en(inicio, lambda quirofano=quirofano, cirujano=cirujano: _actuar(
+                db, reloj, pub, cirujano, "iniciar_cirugia", "inicio cirugía",
+                recurso_id=quirofano.id, fuente="estacion", dispositivo_id="est-bloque",
+                **_rostro(cirujano),
+            ))
+            agenda.en(fin, lambda quirofano=quirofano, cirujano=cirujano: _actuar(
+                db, reloj, pub, cirujano, "cerrar_cirugia", "fin cirugía",
+                recurso_id=quirofano.id, fuente="estacion", dispositivo_id="est-bloque",
+            ))
+            agenda.en(salida_qx, lambda n=n, quirofano=quirofano: _actuar(
+                db, reloj, pub, "p-lozano", "salir_quirofano", "salida qx",
+                recurso_id=quirofano.id, episodio_id=episodios[n], fuente="estacion", dispositivo_id="est-bloque",
+            ))
+            agenda.en(aseo_inicio, lambda quirofano=quirofano: _actuar(
+                db, reloj, pub, "p-diaz", "iniciar_limpieza", "aseo qx",
+                recurso_id=quirofano.id, fuente="estacion", dispositivo_id="est-aseo-bloque",
+            ))
+            agenda.en(aseo_fin, lambda quirofano=quirofano: _actuar(
+                db, reloj, pub, "p-diaz", "cerrar_limpieza", "fin aseo qx",
+                recurso_id=quirofano.id, fuente="estacion", dispositivo_id="est-aseo-bloque",
+            ))
+            agenda.en(recuperacion, lambda n=n: _rfid_punto(
+                db, reloj, pub, "recuperacion", f"rec-{dia}-{n}-recuperacion", episodio_id=episodios[n],
+            ))
+            destino = "hospitalizacion" if hospitaliza else "ambulatorio"
+            if hospitaliza:
+                agenda.en(salida_recuperacion - timedelta(minutes=10), lambda n=n, cirujano=cirujano: _actuar(
+                    db, reloj, pub, cirujano, "avalar_hospitalizacion", "aval",
+                    episodio_id=episodios[n], fuente="estacion", dispositivo_id="est-bloque",
+                ))
+            agenda.en(salida_recuperacion, lambda n=n, destino=destino: _actuar(
+                db, reloj, pub, "p-lozano", "salir_recuperacion", "salida recuperación",
+                episodio_id=episodios[n], fuente="estacion", dispositivo_id="est-bloque", datos={"destino": destino},
+            ))
+            if hospitaliza:
+                def asignar(n=n):
+                    cama, _g = _disponibles(db, "cirugia")[0]
+                    camas[n] = cama.id
+                    _actuar(
+                        db, reloj, pub, "p-leon", "asignar_cama", f"cama {cama.codigo}",
+                        recurso_id=cama.id, episodio_id=episodios[n],
+                    )
+
+                agenda.en(salida_recuperacion + timedelta(minutes=5), asignar)
+                agenda.en(salida_recuperacion + timedelta(minutes=20), lambda n=n: _actuar(
+                    db, reloj, pub, "p-ramirez", "confirmar_atencion", "llegada a piso",
+                    recurso_id=camas[n], fuente="estacion", dispositivo_id="est-piso3",
+                ))
+            agenda.en(alta, lambda n=n, cirujano=cirujano: _actuar(
+                db, reloj, pub, cirujano, "registrar_alta_medica", "alta médica",
+                episodio_id=episodios[n], fuente="estacion", dispositivo_id="est-bloque",
+            ))
+            for hora, persona, accion in (
+                (boleta, "p-rios", "emitir_boleta_salida"),
+                (facturacion, "p-rios", "verificar_facturacion"),
+                (egreso_enf, "p-lozano", "egreso_enfermeria"),
+                (traslado, "p-quintero", "iniciar_traslado"),
+            ):
+                agenda.en(hora, lambda n=n, persona=persona, accion=accion: _actuar(
+                    db, reloj, pub, persona, accion, accion, episodio_id=episodios[n], fuente="estacion",
+                    dispositivo_id="torre-muro",
+                ))
+            agenda.en(salida, lambda n=n: _rfid_punto(
+                db, reloj, pub, "salida", f"rec-{dia}-{n}-salida", episodio_id=episodios[n],
+            ))
+            if hospitaliza:
+                agenda.en(salida + timedelta(minutes=5), lambda n=n: _actuar(
+                    db, reloj, pub, "p-castro", "registrar_egreso", "egreso cama",
+                    recurso_id=camas[n], fuente="estacion", dispositivo_id="est-admisiones",
+                ))
+            ultima["salida"] = max(ultima["salida"] or salida, salida)
+
+            listo = aseo_fin
+            # El bloque planea 60 min entre casos: salida, aseo del quirófano y anestesia del siguiente.
+            previsto = previsto + timedelta(minutes=duracion + 60)
+
+    agenda.correr(reloj, hasta)
+    margen = parametro(db, HOSPITAL_ID, "margen_inicio_cirugia")
+    tardias = [
+        fila for fila in plan if (fila["inicio"] - fila["previsto"]).total_seconds() / 60 > margen
+    ]
+    return {
+        "dia": dia,
+        "episodios": [episodios[fila["n"]] for fila in sorted(plan, key=lambda fila: fila["n"]) if fila["n"] in episodios],
+        "cirugias_tardias": len(tardias),
+        "esperas_facturacion_largas": sum(1 for fila in plan if fila["espera_facturacion"] > 60),
+        "hospitalizados": sum(1 for fila in plan if fila["hospitaliza"]),
+        "ultima_salida": ultima["salida"],
+    }

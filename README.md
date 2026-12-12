@@ -1,157 +1,174 @@
 # Medihelp Capacity Intelligence
 
-Prototipo de **predicción, optimización y gestión de la capacidad hospitalaria** compuesto por dos módulos:
+Plataforma de inteligencia y gestión de capacidad hospitalaria. Observa camas, quirófanos, personal y equipos mediante gemelos digitales, deja que una persona identificada declare lo que ocurre y propone decisiones que alguien con permiso aprueba.
 
-1. **Medihelp Synthetic Data Engine** — generador configurable (YAML) de datos hospitalarios longitudinales sintéticos:
-   pacientes únicos con atenciones repetidas, 12 familias clínicas, signos vitales y laboratorios con faltantes
-   MCAR/MAR/MNAR, simulación de eventos discretos de camas/unidades/egresos, estacionalidad y eventos extraordinarios.
-2. **Medihelp AI Prototype** — modelos para 10 objetivos (hospitalización, estancia, unidad requerida, egreso 24 h,
-   deterioro, traslado a UCI, reingreso, estancia restante, llegadas diarias y ocupación futura), `ModelRouter`,
-   `MedihelpOrchestrator`, `FeedbackEngine`, `DriftDetector`, `RetrainingEngine`, `ModelRegistry` e interfaz Streamlit.
+No reemplaza el sistema de información del hospital. No asigna tratamientos ni produce diagnósticos. El alta clínica entra como un hecho declarado por personal autorizado o por el sistema de origen.
 
-> ⚠️ **Todos los datos son 100% sintéticos.** No corresponden a pacientes reales. La geografía (Bolívar, Colombia) es
-> solo una referencia simulada y los parámetros no representan epidemiología real. Las salidas del sistema son apoyo
-> a la gestión operativa y **no constituyen consejo médico**.
+Hay tres sistemas separados. Comparten el mismo núcleo y no comparten pantalla.
 
-## Instalación (Windows / PowerShell)
+| Sistema | Ruta | Para qué sirve |
+| --- | --- | --- |
+| Control operativo | `/control` | Plano, gemelos, cupo e institución |
+| Estación | `/estacion?dispositivo=est-bloque` | Identidad, cámara, mano y acciones del turno |
+| Inteligencia | `/inteligencia` | Recomendaciones, escenarios y modelos |
 
-Se recomienda Python 3.12 en un entorno virtual (todas las dependencias opcionales tienen *wheels*). Con
-[`uv`](https://docs.astral.sh/uv/):
+La página pública está en `/`. **Acceder al sistema** abre `/login`, donde se elige un solo puesto. `Cambiar puesto` vuelve a `/login`.
 
-```powershell
-uv venv .venv --python 3.12
-uv pip install --python .venv\Scripts\python.exe -r requirements.txt catboost lifelines river mlflow
-uv pip install --python .venv\Scripts\python.exe -e .
-```
+| Atajo | Destino |
+| --- | --- |
+| `/dashboard` | Control operativo |
+| `/identity` | Estación del bloque quirúrgico |
+| `/admin` | Institución, dentro de Control |
+| `/privacidad` | Aviso sobre datos sintéticos |
 
-Con `pip` estándar:
+El estado real solo cambia en el núcleo, después de una solicitud de alguien con permiso vigente. Una recomendación no mueve una cama. Una aprobación sí, porque nace como una solicitud con autora humana.
 
-```powershell
+## Requisitos
+
+- Python 3.12 o posterior
+- Node.js 20 o posterior
+- npm
+
+Opcionales, según el entorno:
+
+- PostgreSQL, con `DATABASE_URL`
+- Redis, con `REDIS_URL`
+- OR-Tools, scikit-learn y la visión local del servidor, como extras de instalación
+
+Sin esas variables el motor usa SQLite en `data/medihelp.db` y no publica en Redis.
+
+## Arranque
+
+En la raíz del proyecto:
+
+```text
 py -3.12 -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt catboost lifelines river mlflow
-.\.venv\Scripts\python -m pip install -e .
+.venv\Scripts\python.exe -m pip install -e ".[dev,optimizacion,modelos]"
+.venv\Scripts\python.exe -m uvicorn medihelp.api.main:app --host 0.0.0.0 --port 8000
 ```
 
-Las librerías `catboost`, `lifelines`, `river` y `mlflow` son **opcionales** y se detectan en tiempo de ejecución
-(sin ellas: CatBoost se omite, la supervivencia usa el Weibull AFT propio, el aprendizaje incremental usa
-`SGDClassifier.partial_fit` y el versionado usa el registro de archivos `models/registry.json`).
+En otra terminal, dentro de `web`:
 
-> Nota Python 3.15: `catboost` no tiene *wheel* y la instalación de `lifelines`/`streamlit` puede degradar pandas a una
-> versión compilada que falla con fechas. Si usa 3.15, mantenga `pandas>=3.1` y omita `catboost`.
-
-## Uso (comandos exactos)
-
-```powershell
-$env:MLFLOW_DISABLE_AGENT_HINT = "1"                                 # opcional: silencia un aviso de MLflow
-.\.venv\Scripts\medihelp generate --config configs/demo.yaml          # 1. generar dataset demo en data/
-.\.venv\Scripts\medihelp validate --data-dir data                     # 2. validar -> docs/validation_report.md
-.\.venv\Scripts\medihelp train    --data-dir data                     # 3. entrenar 10 objetivos -> models/, reports/
-.\.venv\Scripts\medihelp simulate --data-dir data                     # 4. aprendizaje continuo (deriva + reentrenamiento)
-.\.venv\Scripts\medihelp reports  --data-dir data                     # 5. diccionario + reportes en docs/
-.\.venv\Scripts\medihelp audit    --data-dir data                     # 5b. auditoría/optimización experimental -> reports/model_audit/
-.\.venv\Scripts\medihelp app                                          # 6. interfaz en http://localhost:8501
-.\.venv\Scripts\python -m pytest                                      # pruebas automatizadas
+```text
+npm install
+npm run dev
 ```
 
-Todo el flujo en un comando: `.\.venv\Scripts\medihelp all`. Sin instalar el paquete:
-`$env:PYTHONPATH="src"; python -m medihelp <comando>`. La app también se inicia con
-`.\.venv\Scripts\python -m streamlit run app/streamlit_app.py`.
+La página queda en http://127.0.0.1:3000 y el motor en el puerto 8000. El puerto del motor también se puede fijar con `PORT`.
 
-Otras opciones:
+En Linux o macOS el intérprete del entorno es `.venv/bin/python`.
 
-```powershell
-# sobrescribir parámetros del YAML desde la CLI
-.\.venv\Scripts\medihelp generate --config configs/demo.yaml --output-dir data_alt --set scale.n_admissions=1500 project.seed=7
-# escenario hipotético (what-if): +20% demanda y limpieza 50% más lenta, comparado contra data/
-.\.venv\Scripts\medihelp scenario --name demanda_mas20 --demand-factor 1.2 --cleaning-factor 1.5
-# entrenamiento rápido (menos candidatos, sin ensambles)
-.\.venv\Scripts\medihelp train --data-dir data --fast
+La primera vez, si la base está vacía, se carga el hospital de demostración: 180 camas, 8 quirófanos, meta de ocupación 85 % y banda 82–88 %. La apertura queda en 142/180, un 79 %. El reloj de esa jornada está detenido a las 06:40 del 18 de noviembre de 2026, en `America/Bogota`. Los datos son sintéticos.
+
+Si la base ya existía, reinicie el motor después de actualizar el código para que queden activos los administradores de personal.
+
+## Variables de entorno
+
+| Variable | Uso |
+| --- | --- |
+| `DATABASE_URL` | Conexión SQLAlchemy. Por defecto, SQLite en `data/medihelp.db`. |
+| `REDIS_URL` | Publicación operativa. Ejemplo: `redis://localhost:6379/0`. |
+| `MEDIHELP_RELOJ` | Con el valor `sistema`, usa la hora real. Sin ella, usa el reloj de la jornada de demostración. |
+| `MEDIHELP_SECRETO` | Firma la sesión. En desarrollo hay un valor local; en un despliegue hay que definir uno propio. |
+| `PORT` | Puerto del motor. Por defecto, `8000`. |
+
+Ejemplo de Postgres:
+
+```text
+DATABASE_URL=postgresql+psycopg://medihelp:medihelp@localhost:5432/medihelp
 ```
 
-## Escala (solo YAML)
+No suba `.env` al repositorio. `data/*.db` ya está ignorado.
 
-| Config | Atenciones | Pacientes | Periodo | Camas | Salida |
-|---|---|---|---|---|---|
-| `configs/demo.yaml` | 875 (objetivo) | 500 | 6 meses | 36 | `data/` |
-| `configs/scale_10k.yaml` | 10.000 | 6.500 | 1 año | 188 | `data_scale/10k/` |
-| `configs/scale_100k.yaml` | 100.000 | 62.000 | 3 años | 607 | `data_scale/100k/` |
-| `configs/scale_500k.yaml` | 500.000 | 300.000 | 5 años | 1.817 | `data_scale/500k/` |
-| `configs/scale_1m.yaml` | 1.000.000 | 600.000 | 8 años | 2.260 | `data_scale/1m/` |
+## Personal
 
-El generador escribe CSV por lotes (`scale.batch_size`) y mantiene en memoria solo el estado activo (pacientes
-hospitalizados, cola de eventos y arreglos compactos por paciente); la conversión a Parquet se hace por bloques con
-`pyarrow`. Los tiempos medidos están en `docs/generation_report.md` (sección *Escalabilidad*).
+El alta, la baja y la gestión del personal corresponden solo a estas tres credenciales, en Control → Institución:
+
+| Persona | Credencial |
+| --- | --- |
+| dev-Ascendra | `dev-Ascendra` |
+| dev-Paez | `dev-Paez` |
+| dev-Rosales | `dev-Rosales` |
+
+Dar de baja no borra historial. La persona pasa a inactiva y su gemelo queda no disponible. La credencial RFID se muestra una sola vez al crearla; el sistema guarda una huella, no el valor.
+
+El resto de la jornada de demostración, con puestos y credenciales de turno, está en [GUIA.md](GUIA.md).
+
+## Qué hace cada sistema
+
+**Control.** Muestra el plano y la banda de ocupación. Cada cama o quirófano abre una ficha a la derecha: estado, versión y últimos eventos. La ficha completa está en `/control/gemelo/...`. Cupo responde si hay margen para una urgencia de un tipo de cama. No bloquea a quien ya está en la sede. La ocupación útil es camas ocupadas sobre camas dotadas, menos bloqueadas y en mantenimiento.
+
+**Estación.** La cámara se queda en el puesto. La imagen no viaja al motor.
+
+- La mano cuenta los dedos y resalta esa acción.
+- El puño confirma las acciones que no son críticas. Las críticas piden otra vez la credencial RFID.
+- Registrar un rostro guarda la plantilla solo en ese navegador, después de identificarse.
+- Sin cámara, la credencial y el toque siguen funcionando.
+
+La primera apertura de la estación descarga los modelos de visión, así que hace falta red.
+
+**Inteligencia.** Muestra una recomendación a la vez, con motivo, confianza e impacto. Aprobar o rechazar exige una sesión con esa responsabilidad. El escenario compara ocupación actual, simulada y optimizada sin tocar los gemelos. Un modelo nuevo queda en espera hasta que alguien con permiso de modelos lo aprueba.
 
 ## Estructura
 
-```
-MediHelp-Intelligence/
-├── configs/            base.yaml (todos los parámetros), demo.yaml, scale_10k|100k|500k|1m.yaml
-├── src/medihelp/
-│   ├── catalogs/       12 familias clínicas (CIE-10, síntomas, vitales, laboratorios, complicaciones, tratamientos,
-│   │                   procedimientos, necesidades), comorbilidades, unidades, geografía simulada
-│   ├── synth/          TemporalEngine, PatientPool, ClinicalStateEngine, MissingnessEngine, BedManager,
-│   │                   UnitAssignmentEngine, DischargeEngine, OccupancyEngine, ResourceEngine, SyntheticDataEngine
-│   ├── ml/             SpecialistModel, ModelRouter, MedihelpOrchestrator, survival (Weibull AFT / Cox),
-│   │                   timeseries, ModelRegistry, FeedbackEngine, DriftDetector, RetrainingEngine,
-│   │                   IncrementalLearner, capacity (estado de camas, proyección, optimizador)
-│   ├── validation/     DatasetValidator (97 verificaciones)
-│   ├── features.py     variables punto-en-el-tiempo (compartidas generador / app)
-│   ├── schema.py       registro de tablas y diccionario de columnas
-│   ├── reports.py      diccionario de datos y reportes
-│   └── cli.py          comandos medihelp
-├── app/                Streamlit (streamlit_app.py + views/)
-├── data/               raw/ observed/ ground_truth/ consolidated/ longitudinal/ metadata/
-├── models/             artefactos joblib + registry.json (+ mlruns/ si MLflow)
-├── reports/            métricas JSON, predicciones de prueba, simulación de aprendizaje continuo, benchmarks
-├── docs/               data_dictionary, generation_report, validation_report, model_evaluation_report, simulation_rules
-├── scripts/            calibración del motor clínico y estadísticas rápidas
-└── tests/              pytest (integridad, fechas, fisiología, coherencia, camas, desenlaces, reingresos, fuga,
-                        reproducibilidad, motores y comportamiento de modelos)
+```text
+medihelp/
+  api/            HTTP
+  contratos/      objetos compartidos
+  institucion/    personas, áreas, responsabilidades y semilla
+  identidad/      credencial y pase
+  conexion/       adaptadores
+  nucleo/         eventos, gemelos, reglas y ocupación
+  torre/          plano y fichas del control
+  estacion/       acciones del puesto
+  inteligencia/   estimación, política y optimización
+  reporte/        informes ya escritos
+  simulacion/     jornada sintética
+web/              Next.js: landing y los tres sistemas
+tests/            pruebas del motor
 ```
 
-## Datos
+Los estilos de la landing viven en un módulo propio y no sustituyen los del control, la estación ni la inteligencia.
 
-Capas en `data/` (ver `docs/data_dictionary.md`):
+## Pruebas y compilación
 
-* `raw/` — `patients`, `patient_residence`, `admissions`, `diagnoses`, `procedures`, `clinical_evolution`,
-  `hospital_stays`, `operational_events`, `hospital_resources`, `bed_occupancy`, `temporal_context`,
-  `prediction_snapshots`, `alerts`, `model_versions`, `feedback`
-* `observed/` — `vitals`, `lab_results`, `anthropometry` (con `is_missing`, `missing_reason`, `ordered`,
-  `available_at`, `measurement_status`)
-* `ground_truth/` — valores verdaderos, desenlaces completos y etiquetas (`labels_admission`, `labels_stay_snapshots`)
-* `consolidated/` — `admissions_consolidated` (una fila por atención a la hora de observación, sin fuga)
-* `longitudinal/` — `stay_snapshots` (fotografía diaria 08:00), `patient_timeline`, `daily_census`
-* `metadata/` — `dataset_metadata`, `tables_manifest`, `config_snapshot.yaml`, `generation_summary.json`
+```text
+.venv\Scripts\python.exe -m pytest tests -q
+```
 
-Se distinguen `predicted_unit` (triage), `clinically_required_unit` (necesidad latente, verdad) y `actual_unit`
-(asignación real por disponibilidad).
+```text
+cd web
+npm run build
+```
 
-## Interfaz
+## Extras de Python
 
-Secciones: **Dashboard**, **Nuevo paciente** (IMC automático), **Predicción** (incertidumbre, advertencias,
-modelo/versión, aviso de no consejo médico), **Evolución del paciente** (riesgos diarios + simulación de eventos
-clínicos), **Gestión de camas** (mapa, proyección 24/48/72 h, asignación óptima), **Alertas**, **Feedback**,
-**Modelos** (registro, calibración, deriva, reentrenamiento champion/challenger, aprendizaje continuo) y
-**Generador de datos** (sandbox configurable + validación + descarga).
+```text
+.venv\Scripts\python.exe -m pip install -e ".[optimizacion,modelos,vision,dev]"
+```
 
-## Documentación
+| Extra | Para qué |
+| --- | --- |
+| `optimizacion` | OR-Tools, escenarios de camas y quirófanos |
+| `modelos` | scikit-learn y NumPy |
+| `vision` | OpenCV y MediaPipe en el servidor. La estación del navegador no depende de este extra |
+| `dev` | pytest y httpx |
 
-* `docs/simulation_rules.md` — reglas de simulación y supuestos
-* `docs/data_dictionary.md` — tablas, columnas, variables y definiciones operativas de objetivos
-* `docs/generation_report.md` — volumen, distribuciones, faltantes, estacionalidad y escalabilidad
-* `docs/validation_report.md` — resultado de las verificaciones automáticas
-* `docs/model_evaluation_report.md` — métricas reales de prueba, líneas base, supervivencia, router, aprendizaje continuo
-* `docs/technical_audit.md` ? auditor?a de robustez, verificaci?n reproducible y pendientes t?cnicos
-* `docs/ui_qa_report.md` ? recorrido QA funcional de todas las vistas de Streamlit y defectos corregidos
+## Integración
 
-## Limitaciones conocidas
+RFID, BLE, APIs, bases de datos, sistemas legados, HL7, FHIR y el sistema de información hospitalaria son capacidades de la arquitectura. Un conector se enciende cuando el canal real está documentado. Esta demostración no certifica una conexión en producción.
 
-* El dataset demo es pequeño (≈860 atenciones en 6 meses, capacidad escalada a 36 camas); las métricas de eventos
-  raros (deterioro, UCI) y de reingreso tienen alta varianza. Para estimaciones estables use `scale_10k`.
-* Las relaciones clínicas son reglas de simulación: un buen desempeño de los modelos aquí no implica validez clínica.
-* Calendario de festivos simplificado (sin traslados Ley Emiliani); geografía y distancias simuladas.
-* La proyección de camas no modela tiempos de limpieza futuros ni cirugías programadas futuras; el optimizador usa
-  costos heurísticos (no un modelo de programación entera completo).
-* Generar 500k–1M atenciones toma horas en un solo proceso (el código es lineal en el número de atenciones y de
-  mediciones configuradas; se puede reducir la frecuencia de vitales en el YAML).
+Los adaptadores de AS/400, DB2, Orbital y BMI traducen un registro ya extraído. No inventan la API del fabricante. Orbital y BMI permanecen detenidos hasta que el canal real esté documentado.
+
+## Documentos
+
+| Archivo | Contenido |
+| --- | --- |
+| [GUIA.md](GUIA.md) | Arranque, credenciales, personal, gemelos y límites de uso |
+| [IDEA.md](IDEA.md) | Problema de capacidad y flujo de la atención |
+| [DOCUMENTATION.md](DOCUMENTATION.md) | Contrato funcional |
+| [TECH_IDEA.md](TECH_IDEA.md) | Decisiones técnicas |
+
+## Límite
+
+Medihelp administra capacidad: recursos, estados, identidad, permisos, predicción y recomendación. La decisión operativa permanece en una persona autorizada.

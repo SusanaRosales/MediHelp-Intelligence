@@ -14,13 +14,13 @@ Hay tres sistemas separados. Comparten el mismo núcleo, pero no comparten panta
 
 ## Cómo se arranca
 
-En la raíz del proyecto, con el entorno ya creado:
+En la carpeta `backend`, con el entorno ya creado:
 
 ```text
 .venv\Scripts\python.exe -m uvicorn medihelp.api.main:app --host 0.0.0.0 --port 8000
 ```
 
-En otra terminal, dentro de `web`:
+En otra terminal, dentro de `frontend`:
 
 ```text
 npm run dev
@@ -28,7 +28,7 @@ npm run dev
 
 La página queda en http://127.0.0.1:3000 y el motor en el puerto 8000.
 
-Sin variables de entorno el motor usa SQLite en `data/medihelp.db` y un reloj de la jornada de demostración, detenido a las 06:40 del 18 de noviembre de 2026. Para PostgreSQL y Redis:
+Sin variables de entorno el motor usa SQLite en `backend/data/medihelp.db` y un reloj de la jornada de demostración, detenido a las 06:40 del 18 de noviembre de 2026. Para PostgreSQL y Redis:
 
 ```text
 DATABASE_URL=postgresql+psycopg://medihelp:medihelp@localhost:5432/medihelp
@@ -39,7 +39,7 @@ REDIS_URL=redis://localhost:6379/0
 
 La primera vez, si la base está vacía, se carga el Hospital de demostración: 180 camas, 8 quirófanos, meta 85 % y banda 82–88 %. La ocupación de apertura es 142/180, 79 %.
 
-Las pruebas:
+Las pruebas, desde `backend`:
 
 ```text
 .venv\Scripts\python.exe -m pytest tests -q

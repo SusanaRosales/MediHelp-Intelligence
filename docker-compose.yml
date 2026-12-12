@@ -16,7 +16,7 @@ services:
       - "6379:6379"
 
   api:
-    build: .
+    build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://medihelp:medihelp@postgres:5432/medihelp
       REDIS_URL: redis://redis:6379/0
@@ -29,7 +29,7 @@ services:
       - redis
 
   web:
-    build: ./web
+    build: ./frontend
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
       PORT: "3000"

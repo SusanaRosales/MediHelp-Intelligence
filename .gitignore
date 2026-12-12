@@ -4,10 +4,11 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .env
-data/*.db
-data/modelos/
-web/node_modules/
-web/.next/
-web/out/
+backend/data/*.db
+backend/data/modelos/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
 *.log
 .DS_Store
+*.egg-info/

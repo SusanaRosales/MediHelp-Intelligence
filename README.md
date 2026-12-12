@@ -35,19 +35,20 @@ Opcionales, según el entorno:
 - Redis, con `REDIS_URL`
 - OR-Tools, scikit-learn y la visión local del servidor, como extras de instalación
 
-Sin esas variables el motor usa SQLite en `data/medihelp.db` y no publica en Redis.
+Sin esas variables el motor usa SQLite en `backend/data/medihelp.db` y no publica en Redis.
 
 ## Arranque
 
-En la raíz del proyecto:
+En la carpeta `backend`:
 
 ```text
+cd backend
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[dev,optimizacion,modelos]"
 .venv\Scripts\python.exe -m uvicorn medihelp.api.main:app --host 0.0.0.0 --port 8000
 ```
 
-En otra terminal, dentro de `web`:
+En otra terminal, dentro de `frontend`:
 
 ```text
 npm install
@@ -78,7 +79,7 @@ Ejemplo de Postgres:
 DATABASE_URL=postgresql+psycopg://medihelp:medihelp@localhost:5432/medihelp
 ```
 
-No suba `.env` al repositorio. `data/*.db` ya está ignorado.
+No suba `.env` al repositorio. `backend/data/*.db` ya está ignorado.
 
 ## Personal
 
@@ -92,7 +93,7 @@ El alta, la baja y la gestión del personal corresponden solo a estas tres crede
 
 Dar de baja no borra historial. La persona pasa a inactiva y su gemelo queda no disponible. La credencial RFID se muestra una sola vez al crearla; el sistema guarda una huella, no el valor.
 
-El resto de la jornada de demostración, con puestos y credenciales de turno, está en [GUIA.md](GUIA.md).
+El resto de la jornada de demostración, con puestos y credenciales de turno, está en [docs/GUIA.md](docs/GUIA.md).
 
 ## Qué hace cada sistema
 
@@ -112,36 +113,46 @@ La primera apertura de la estación descarga los modelos de visión, así que ha
 ## Estructura
 
 ```text
-medihelp/
-  api/            HTTP
-  contratos/      objetos compartidos
-  institucion/    personas, áreas, responsabilidades y semilla
-  identidad/      credencial y pase
-  conexion/       adaptadores
-  nucleo/         eventos, gemelos, reglas y ocupación
-  torre/          plano y fichas del control
-  estacion/       acciones del puesto
-  inteligencia/   estimación, política y optimización
-  reporte/        informes ya escritos
-  simulacion/     jornada sintética
-web/              Next.js: landing y los tres sistemas
-tests/            pruebas del motor
+backend/                Motor en Python (FastAPI)
+  medihelp/
+    api/            HTTP
+    contratos/      objetos compartidos
+    institucion/    personas, áreas, responsabilidades y semilla
+    identidad/      credencial y pase
+    conexion/       adaptadores
+    nucleo/         eventos, gemelos, reglas y ocupación
+    torre/          plano y fichas del control
+    estacion/       acciones del puesto
+    inteligencia/   estimación, política y optimización
+    reporte/        informes ya escritos
+    simulacion/     jornada sintética
+  tests/            pruebas del motor
+  pyproject.toml
+  Dockerfile
+frontend/               Next.js: landing y los tres sistemas
+docs/                   Idea, guía, contrato funcional y decisiones técnicas
+  referencia/           PDF de la postulación y de la propuesta
+docker-compose.yml      Postgres, Redis, motor y web
 ```
 
 Los estilos de la landing viven en un módulo propio y no sustituyen los del control, la estación ni la inteligencia.
 
 ## Pruebas y compilación
 
+Desde `backend`:
+
 ```text
 .venv\Scripts\python.exe -m pytest tests -q
 ```
 
 ```text
-cd web
+cd frontend
 npm run build
 ```
 
 ## Extras de Python
+
+Desde `backend`:
 
 ```text
 .venv\Scripts\python.exe -m pip install -e ".[optimizacion,modelos,vision,dev]"
@@ -164,10 +175,10 @@ Los adaptadores de AS/400, DB2, Orbital y BMI traducen un registro ya extraído.
 
 | Archivo | Contenido |
 | --- | --- |
-| [GUIA.md](GUIA.md) | Arranque, credenciales, personal, gemelos y límites de uso |
-| [IDEA.md](IDEA.md) | Problema de capacidad y flujo de la atención |
-| [DOCUMENTATION.md](DOCUMENTATION.md) | Contrato funcional |
-| [TECH_IDEA.md](TECH_IDEA.md) | Decisiones técnicas |
+| [docs/GUIA.md](docs/GUIA.md) | Arranque, credenciales, personal, gemelos y límites de uso |
+| [docs/IDEA.md](docs/IDEA.md) | Problema de capacidad y flujo de la atención |
+| [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) | Contrato funcional |
+| [docs/TECH_IDEA.md](docs/TECH_IDEA.md) | Decisiones técnicas |
 
 ## Límite
 

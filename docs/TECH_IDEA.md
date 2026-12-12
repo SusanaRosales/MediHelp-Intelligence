@@ -77,7 +77,7 @@ medihelp/
   reporte/         la atencion que crece con cada registro
   inteligencia/    prediccion, recomendacion, simulacion de escenarios
   simulacion/      jornada realista sobre una institucion de demostracion
-  web/             la pagina: torre, estacion, decision, reporte, institucion
+  frontend/        la pagina: torre, estacion, decision, reporte, institucion
 ```
 
 Cada carpeta se entiende sin abrir las demás: publica un objeto con nombre y consume objetos con nombre. Esos objetos son el contrato.

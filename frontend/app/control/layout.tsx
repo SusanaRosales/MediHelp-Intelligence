@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { ControlMarco } from "../../components/ControlMarco";
+import { Shell } from "../../components/Shell";
 
 export default function ControlLayout({ children }: { children: ReactNode }) {
-  return <ControlMarco>{children}</ControlMarco>;
+  return <Shell>{children}</Shell>;
 }

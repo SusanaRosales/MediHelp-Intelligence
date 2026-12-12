@@ -23,7 +23,13 @@ from medihelp.institucion.modelos import (
 )
 from medihelp.nucleo.modelos import Episodio, Evento, GemeloEstado, ProgramacionCirugia
 from medihelp.nucleo.motor import foto_de
-from medihelp.nucleo.reglas import CATALOGO, HITOS_INICIALES, PARAMETROS_INICIALES, TRANSICIONES_INICIALES
+from medihelp.nucleo.reglas import (
+    ACCIONES_DE_HITO,
+    CATALOGO,
+    HITOS_INICIALES,
+    PARAMETROS_INICIALES,
+    TRANSICIONES_INICIALES,
+)
 from medihelp.recorrido.modelos import HitoCatalogo, HitoEpisodio, ParametroRecorrido
 from medihelp.tiempo import asegurar
 
@@ -214,6 +220,16 @@ def hito_registrado(db, episodio_id: str, codigo: str) -> HitoEpisodio | None:
     return db.query(HitoEpisodio).filter_by(episodio_id=episodio_id, hito_codigo=codigo).one_or_none()
 
 
+def obstaculo_hito(db, solicitud, episodio) -> str | None:
+    """Motivo para rechazar una acción de hito que ya se registró en el episodio."""
+    if episodio is None or solicitud.accion not in ACCIONES_DE_HITO:
+        return None
+    fila = hito_de_accion(db, solicitud.hospital_id, solicitud.accion)
+    if fila is not None and hito_registrado(db, episodio.id, fila.codigo) is not None:
+        return f"El hito «{fila.nombre}» ya está registrado en el episodio {episodio.id}."
+    return None
+
+
 def parametro(db, hospital_id: str, codigo: str) -> int:
     fila = db.query(ParametroRecorrido).filter_by(hospital_id=hospital_id, codigo=codigo).one_or_none()
     if fila is not None:
@@ -345,18 +361,3 @@ def nota_tramo(db, hito: HitoEpisodio) -> str:
     minutos = _minutos(previo.ocurrido_en, hito.ocurrido_en)
     return f" Hito «{nombre}» ({modo}): {minutos:g} min desde {nombres.get(previo.hito_codigo, previo.hito_codigo)}."
 
-
-def configurar_parametro(db, reloj, hospital_id: str, actor_id: str, codigo: str, minutos: int) -> ParametroRecorrido:
-    from medihelp.institucion.servicio import _bitacora, exigir_administracion
-
-    actor = exigir_administracion(db, reloj, hospital_id, actor_id)
-    fila = db.query(ParametroRecorrido).filter_by(hospital_id=hospital_id, codigo=codigo).one_or_none()
-    if fila is None:
-        raise ErrorOperativo("Ese parámetro del recorrido no existe.")
-    if int(minutos) <= 0:
-        raise ErrorOperativo("Los minutos deben ser positivos.")
-    anterior = fila.minutos
-    fila.minutos = int(minutos)
-    _bitacora(db, reloj, hospital_id, actor, "parametro_recorrido", fila.id, {codigo: anterior}, {codigo: fila.minutos})
-    db.flush()
-    return fila

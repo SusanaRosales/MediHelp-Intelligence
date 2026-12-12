@@ -472,6 +472,21 @@ def configurar_accion(
     return fila
 
 
+def configurar_parametro(db, reloj, hospital_id: str, actor_id: str, codigo: str, minutos: int) -> ParametroRecorrido:
+    """Umbral del recorrido (margen de inicio de cirugía, alta sin salida). Queda en la bitácora."""
+    actor = exigir_administracion(db, reloj, hospital_id, actor_id)
+    fila = db.query(ParametroRecorrido).filter_by(hospital_id=hospital_id, codigo=codigo).one_or_none()
+    if fila is None:
+        raise ErrorOperativo("Ese parámetro del recorrido no existe.")
+    if int(minutos) <= 0:
+        raise ErrorOperativo("Los minutos deben ser positivos.")
+    anterior = fila.minutos
+    fila.minutos = int(minutos)
+    _bitacora(db, reloj, hospital_id, actor, "parametro_recorrido", fila.id, {codigo: anterior}, {codigo: fila.minutos})
+    db.flush()
+    return fila
+
+
 ADMINISTRADORES = (
     ("p-dev-ascendra", "dev-Ascendra", "CC-DEV-ASC", "dev-Ascendra"),
     ("p-dev-paez", "dev-Paez", "CC-DEV-PAE", "dev-Paez"),

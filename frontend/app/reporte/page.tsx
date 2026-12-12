@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
 
 export default function Page() {
-  redirect("/control/gemelos");
+  redirect("/control/recorridos");
 }

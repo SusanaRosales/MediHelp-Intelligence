@@ -7,7 +7,7 @@ from medihelp.institucion.modelos import EstacionDispositivo, Persona, Recurso
 from medihelp.nucleo.acciones import aplicar
 from medihelp.nucleo.modelos import Episodio, Evento, GemeloEstado
 from medihelp.nucleo.motor import rechazar
-from medihelp.recorrido.servicio import anotar_hito, nota_tramo
+from medihelp.recorrido.servicio import anotar_hito, nota_tramo, obstaculo_hito
 from medihelp.reporte.servicio import agregar as agregar_tramo
 
 
@@ -91,9 +91,12 @@ def ejecutar(db, reloj, publicador, solicitud: SolicitudAccion) -> ResultadoAcci
     episodio = _episodio(db, solicitud, recurso)
     permiso = evaluar(db, reloj, solicitud, recurso, episodio)
     aviso = _aviso(db, solicitud, recurso)
-    if not permiso.permitido:
+    motivo = None if permiso.permitido else (permiso.motivo or "Permiso rechazado.")
+    if motivo is None:
+        motivo = obstaculo_hito(db, solicitud, episodio)
+    if motivo is not None:
         evento = rechazar(
-            db, reloj, solicitud, persona, permiso.motivo or "Permiso rechazado.", recurso,
+            db, reloj, solicitud, persona, motivo, recurso,
             episodio.id if episodio else None,
         )
         if episodio is not None:
@@ -104,7 +107,7 @@ def ejecutar(db, reloj, publicador, solicitud: SolicitudAccion) -> ResultadoAcci
                 clase="hecho",
                 autor=persona.nombre,
                 accion=solicitud.accion,
-                texto=permiso.motivo or "Acción rechazada.",
+                texto=motivo,
                 fuente=solicitud.fuente,
                 resultado="rechazado",
                 recurso_id=recurso.id if recurso else None,

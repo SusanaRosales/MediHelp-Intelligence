@@ -17,7 +17,6 @@ from medihelp.nucleo.motor import (
     transicion_permitida,
 )
 from medihelp.nucleo.reglas import SERVICIO_A_AREA
-from medihelp.recorrido.servicio import hito_de_accion, hito_registrado
 from medihelp.tiempo import horas_entre
 
 
@@ -937,9 +936,7 @@ def _obstaculo_hito(db, solicitud, episodio: Episodio | None) -> str | None:
         return "Hay que indicar el episodio del paciente."
     if episodio.estado == "cerrado":
         return "El episodio ya está cerrado."
-    fila = hito_de_accion(db, episodio.hospital_id, solicitud.accion)
-    if fila is not None and hito_registrado(db, episodio.id, fila.codigo) is not None:
-        return f"El hito «{fila.nombre}» ya está registrado en el episodio {episodio.id}."
+    # El hito repetido lo rechaza el ciclo, con el catálogo del módulo recorrido: el núcleo no depende de él.
     return None
 
 

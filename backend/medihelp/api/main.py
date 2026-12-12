@@ -25,6 +25,7 @@ from medihelp.institucion.servicio import (
     cambiar_conector,
     asegurar_administradores,
     configurar_accion,
+    configurar_parametro,
     crear_persona,
     desactivar_persona,
     delegar,
@@ -43,7 +44,7 @@ from medihelp.inteligencia.servicio import (
 )
 from medihelp.nucleo.modelos import Episodio
 from medihelp.publicacion import crear_publicador
-from medihelp.recorrido.servicio import asegurar_recorrido, configurar_parametro, recorrido
+from medihelp.recorrido.servicio import asegurar_recorrido, recorrido
 from medihelp.reloj import RelojSistema, RelojVirtual
 from medihelp.reporte.servicio import leer, serializar
 from medihelp.simulacion.jornada import correr_jornada, correr_recorridos

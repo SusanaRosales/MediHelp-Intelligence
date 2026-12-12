@@ -55,8 +55,8 @@ function dibujar(canvas: HTMLCanvasElement, video: HTMLVideoElement, puntos: Pun
   if (canvas.height !== alto) canvas.height = alto;
   contexto.clearRect(0, 0, ancho, alto);
   if (!puntos) return;
-  contexto.strokeStyle = "#b8612e";
-  contexto.fillStyle = "#f3eee6";
+  contexto.strokeStyle = "#12C2B5";
+  contexto.fillStyle = "#12C2B5";
   contexto.lineWidth = 3;
   contexto.beginPath();
   for (const punto of puntos) {

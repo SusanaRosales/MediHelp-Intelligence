@@ -6,6 +6,8 @@ No reemplaza el sistema de información del hospital. No asigna tratamientos ni 
 
 Hay tres sistemas separados. Comparten el mismo núcleo y no comparten pantalla.
 
+El motor es un **monolito modular**: se despliega como un solo proceso, con una imagen y una base de datos, y por dentro se divide en módulos por capas cuyas dependencias solo bajan. La prueba `backend/tests/test_arquitectura.py` lo comprueba en cada corrida. El detalle está en [docs/arquitectura/monolito-modular.md](docs/arquitectura/monolito-modular.md).
+
 | Sistema | Ruta | Para qué sirve |
 | --- | --- | --- |
 | Control operativo | `/control` | Plano, gemelos, cupo e institución |
@@ -145,6 +147,8 @@ backend/                Motor en Python (FastAPI)
   Dockerfile
 frontend/               Next.js: landing y los tres sistemas
 docs/                   Idea, guía, contrato funcional y decisiones técnicas
+  arquitectura/         Monolito modular: capas, módulos y reglas
+  adr/                  Registro de decisiones de arquitectura
   referencia/           PDF de la postulación y de la propuesta
 docker-compose.yml      Postgres, Redis, motor y web
 ```
@@ -193,6 +197,8 @@ Los adaptadores de AS/400, DB2, Orbital y BMI traducen un registro ya extraído.
 | [docs/IDEA.md](docs/IDEA.md) | Problema de capacidad y flujo de la atención |
 | [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) | Contrato funcional |
 | [docs/TECH_IDEA.md](docs/TECH_IDEA.md) | Decisiones técnicas |
+| [docs/arquitectura/monolito-modular.md](docs/arquitectura/monolito-modular.md) | Capas, módulos, reglas y cómo se comprueban |
+| [docs/adr/0001-monolito-modular.md](docs/adr/0001-monolito-modular.md) | Por qué un monolito modular |
 
 ## Límite
 

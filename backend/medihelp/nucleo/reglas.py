@@ -203,6 +203,15 @@ HITOS_INICIALES: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("salida", "Salida de la clínica", 150, ("registrar_salida",)),
 )
 
+# Acciones cuya única razón de ser es un hito: un segundo registro sobre el mismo episodio se rechaza.
+ACCIONES_DE_HITO = frozenset(
+    {
+        "registrar_llegada", "ingresar_preparacion", "ingresar_quirofano", "salir_quirofano",
+        "ingresar_recuperacion", "salir_recuperacion", "registrar_alta_medica", "emitir_boleta_salida",
+        "verificar_facturacion", "egreso_enfermeria", "iniciar_traslado", "registrar_salida",
+    }
+)
+
 PARAMETROS_INICIALES: tuple[tuple[str, str, int], ...] = (
     ("margen_inicio_cirugia", "Minutos de tolerancia antes de alertar una cirugía que no inicia", 15),
     ("alta_sin_salida", "Minutos entre el alta médica y la salida física antes de alertar", 120),

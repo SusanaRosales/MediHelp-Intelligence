@@ -1,6 +1,6 @@
 from medihelp.conexion.servicio import incorporar
 from medihelp.institucion.semilla import HOSPITAL_ID
-from medihelp.recorrido.servicio import configurar_parametro
+from medihelp.institucion.servicio import configurar_parametro
 from medihelp.tiempo import instante
 from medihelp.torre.servicio import resumen
 

@@ -8,7 +8,7 @@ Esta arquitectura no es solo una intención. La prueba [`backend/tests/test_arqu
 
 | Monolito | Modular |
 | --- | --- |
-| Un proceso: `uvicorn medihelp.api.main:app` | 13 módulos dentro de `backend/medihelp/` |
+| Un proceso: `uvicorn medihelp.api.main:app` | Módulos dentro de `backend/medihelp/`, incluida la historia del paciente |
 | Una imagen: `backend/Dockerfile` | Cada módulo declara en su `__init__.py` su responsabilidad, qué publica y qué consume |
 | Una base: SQLite o PostgreSQL | Cada módulo es dueño de sus tablas: `nucleo` de eventos y gemelos, `recorrido` de hitos, `reporte` de tramos |
 | Las llamadas entre módulos son llamadas de función, sin red | Los módulos se hablan con contratos con nombre (`contratos/`) y por el ciclo de la solicitud (`ciclo.py`) |
@@ -64,6 +64,7 @@ El diagrama muestra las dependencias principales. La lista completa está en `CA
 | 4 | `reporte` | Reporte vivo del episodio | `Tramo`, `agregar()`, `leer()` | Transversal |
 | 4 | `recorrido` | Tiempos del paciente de portería a salida | `HitoEpisodio`, `recorrido()`, `anotar_hito()` | `nucleo`, `institucion` |
 | 5 | `ciclo` | Una solicitud: permiso → núcleo → hito → reporte → aviso | `ejecutar()` | `identidad`, `nucleo`, `recorrido`, `reporte` |
+| 5 | `historia` | Tratamientos, procedimientos, gemelo del paciente e historia en PDF | `ficha_paciente()`, `historia_pdf()`, `asegurar_historia()` | `institucion`, `nucleo`, `recorrido`, `reporte` |
 | 5 | `institucion` (servicio, semilla) | Administración: personas, delegaciones, RFID por acción, umbrales | `crear_persona()`, `configurar_accion()`, `configurar_parametro()` | `identidad`, `nucleo`, `recorrido` |
 | 6 | `conexion` | Traduce los sistemas que el hospital ya tiene | `incorporar()` | `ciclo` |
 | 6 | `inteligencia` | Estima y recomienda. No escribe gemelos | `recalcular()`, `decidir()` | `ciclo`, `nucleo` en lectura |
@@ -106,6 +107,7 @@ Son deuda técnica escrita, con su salida prevista. Ya existían antes de la fas
 | `nucleo/acciones.py` | `conexion.modelos` | El censo y el aviso BLE dejan un conflicto sin mover el gemelo | Que el adaptador escriba el conflicto antes de llamar al núcleo |
 | `nucleo/acciones.py` | `inteligencia.modelos` | El egreso anota la estancia real junto a las predicciones | Que inteligencia lea el evento de egreso |
 | `institucion/semilla.py` | `inteligencia.modelos` | La semilla de demostración registra el modelo de estancia | Sembrar el modelo desde inteligencia |
+| `ciclo.py` | `historia` | Tras aplicar una acción, el ciclo actualiza el gemelo del paciente | Que historia reaccione al evento aplicado, como el reporte |
 
 Durante la fase 1 se quitaron dos dependencias que subían de capa: `nucleo → recorrido`, porque el hito repetido ahora lo rechaza `ciclo`, y `recorrido → institucion.servicio`, porque los umbrales ahora se administran en `institucion`.
 

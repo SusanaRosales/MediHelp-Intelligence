@@ -122,6 +122,31 @@ def ejecutar(db, reloj, publicador, solicitud: SolicitudAccion) -> ResultadoAcci
         solicitud = solicitud.model_copy(update={"recurso_id": recurso.id})
     efecto = aplicar(db, reloj, solicitud, persona, recurso, episodio)
     episodio_id = efecto.episodio_id or (episodio.id if episodio else None)
+    if efecto.resultado == "aplicado" and efecto.evento_id and solicitud.confirmacion_rfid:
+        evento = db.get(Evento, efecto.evento_id)
+        if evento is not None:
+            carga = dict(evento.carga or {})
+            carga["rfid_confirmada"] = True
+            carga["rfid_autor"] = persona.nombre
+            carga["rfid_dispositivo"] = solicitud.dispositivo_id
+            evento.carga = carga
+            if efecto.texto and "RFID" not in efecto.texto:
+                efecto.texto += " Confirmada con credencial RFID."
+    if efecto.resultado == "aplicado":
+        from medihelp.historia.gemelo import sincronizar_por_episodio
+        from medihelp.historia.servicio import registrar_procedimiento as guardar_procedimiento
+        from medihelp.historia.servicio import registrar_tratamiento as guardar_tratamiento
+
+        if solicitud.accion in {"registrar_tratamiento", "registrar_procedimiento"} and episodio_id:
+            episodio_historia = db.get(Episodio, episodio_id)
+            if episodio_historia is not None:
+                nombre = (solicitud.datos.get("nombre") or "").strip()
+                detalle = (solicitud.datos.get("detalle") or "").strip()
+                if solicitud.accion == "registrar_tratamiento":
+                    guardar_tratamiento(db, reloj, episodio_historia, persona, nombre, detalle, efecto.evento_id)
+                else:
+                    guardar_procedimiento(db, reloj, episodio_historia, persona, nombre, detalle, efecto.evento_id)
+        sincronizar_por_episodio(db, reloj, episodio_id)
     if efecto.resultado == "aplicado" and efecto.evento_id:
         hito = anotar_hito(db, solicitud, db.get(Evento, efecto.evento_id), episodio_id)
         if hito is not None and efecto.texto:

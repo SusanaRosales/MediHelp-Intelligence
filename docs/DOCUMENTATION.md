@@ -56,7 +56,7 @@ Los tres sistemas leen y escriben la misma representación del hospital. Por eso
 
 ### Qué es un gemelo
 
-Un gemelo es la ficha viva de un recurso. Si el hospital tiene 200 camas, existen 200 gemelos de cama, cada uno ligado a su habitación y a su área. Lo mismo aplica a quirófanos, equipos y personas en turno.
+Un gemelo es la ficha viva de un recurso. Si el hospital tiene 200 camas, existen 200 gemelos de cama, cada uno ligado a su habitación y a su área. Lo mismo aplica a quirófanos, equipos y personas en turno. Cada paciente tiene también un gemelo digital, con su estado, su cama y el historial de tratamientos, procedimientos y eventos. La historia clínica de ese gemelo se puede descargar en PDF. El flujo de estación, gestos y simulación está en [estacion-gestos-gemelo.md](estacion-gestos-gemelo.md).
 
 Cada gemelo guarda:
 

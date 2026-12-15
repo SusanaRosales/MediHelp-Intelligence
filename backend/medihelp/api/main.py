@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from medihelp.conexion.servicio import incorporar
 from medihelp.contratos import SenalEstacion, SolicitudAccion
@@ -44,10 +44,11 @@ from medihelp.inteligencia.servicio import (
 )
 from medihelp.nucleo.modelos import Episodio
 from medihelp.publicacion import crear_publicador
+from medihelp.historia.servicio import asegurar_historia, ficha_paciente, historia_pdf, listar_pacientes
 from medihelp.recorrido.servicio import asegurar_recorrido, recorrido
 from medihelp.reloj import RelojSistema, RelojVirtual
 from medihelp.reporte.servicio import leer, serializar
-from medihelp.simulacion.jornada import correr_jornada, correr_recorridos
+from medihelp.simulacion.jornada import correr_jornada, correr_paciente_nuevo, correr_recorridos
 from medihelp.tiempo import instante
 from medihelp.torre.servicio import cupo, detalle, dispositivos, listar_gemelos, plano, resumen
 
@@ -79,6 +80,7 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
             asegurar_sklearn(db, HOSPITAL_ID)
             asegurar_administradores(db, app.state.reloj)
             asegurar_recorrido(db, HOSPITAL_ID, app.state.reloj.ahora())
+            asegurar_historia(db, HOSPITAL_ID, app.state.reloj.ahora())
             db.commit()
         finally:
             db.close()
@@ -271,6 +273,35 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
         finally:
             db.close()
 
+    @app.get("/api/pacientes")
+    def pacientes(request: Request, hospital_id: str = HOSPITAL_ID, q: str | None = None):
+        db = abrir_db(request)
+        try:
+            return listar_pacientes(db, hospital_id, q)
+        finally:
+            db.close()
+
+    @app.get("/api/pacientes/{paciente_id}")
+    def paciente(paciente_id: str, request: Request):
+        db = abrir_db(request)
+        try:
+            return ficha_paciente(db, paciente_id)
+        finally:
+            db.close()
+
+    @app.get("/api/pacientes/{paciente_id}/historia.pdf")
+    def paciente_historia_pdf(paciente_id: str, request: Request):
+        db = abrir_db(request)
+        try:
+            contenido, nombre = historia_pdf(db, request.app.state.reloj, paciente_id)
+            return Response(
+                content=contenido,
+                media_type="application/pdf",
+                headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+            )
+        finally:
+            db.close()
+
     @app.get("/api/reporte")
     def reportes(request: Request, hospital_id: str = HOSPITAL_ID, abiertos: bool = False):
         db = abrir_db(request)
@@ -357,12 +388,12 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
         db = abrir_db(request)
         try:
             persona = actor(request, db, x_pase)
-            fila = asignar_responsabilidad(
+            fila, creada = asignar_responsabilidad(
                 db, request.app.state.reloj, cuerpo.get("hospital_id", HOSPITAL_ID),
                 persona.id, persona_id, cuerpo["accion"], cuerpo.get("area_id") or None, cuerpo.get("turno") or None,
             )
             db.commit()
-            return {"id": fila.id, "activa": fila.activa}
+            return {"id": fila.id, "activa": fila.activa, "creada": creada}
         finally:
             db.close()
 
@@ -578,6 +609,18 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
         finally:
             db.close()
 
+    @app.post("/api/simulacion/paciente-nuevo")
+    def simulacion_paciente_nuevo(request: Request, x_pase: str | None = Header(default=None, alias="X-Pase")):
+        db = abrir_db(request)
+        try:
+            persona = actor(request, db, x_pase)
+            _exigir_simulacion(db, request, persona.id)
+            resultado = correr_paciente_nuevo(db, request.app.state.reloj, request.app.state.publicador)
+            db.commit()
+            return resultado
+        finally:
+            db.close()
+
     @app.post("/api/simulacion/recorridos")
     def simulacion_recorridos(
         request: Request, cuerpo: dict | None = None, x_pase: str | None = Header(default=None, alias="X-Pase"),
@@ -614,6 +657,8 @@ def crear_aplicacion(database_url: str | None = None) -> FastAPI:
 
             sembrar(db)
             asegurar_sklearn(db, HOSPITAL_ID)
+            asegurar_recorrido(db, HOSPITAL_ID, request.app.state.reloj.ahora())
+            asegurar_historia(db, HOSPITAL_ID, request.app.state.reloj.ahora())
             request.app.state.reloj.fijar(instante(6, 40))
             db.commit()
             return {"estado": "reiniciada", "ahora": request.app.state.reloj.ahora()}

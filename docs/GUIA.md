@@ -51,10 +51,12 @@ El estado real solo cambia en el núcleo, y solo después de un permiso vigente.
 
 **Control.** Muestra el plano y la banda. Cada celda abre el gemelo: código, área, estado, versión, restricciones e historial de eventos. El buscador de la derecha y la vista Gemelos listan camas, quirófanos, personal y equipos. El nombre del paciente se ve si la sesión puede asignar cama, confirmar atención, registrar, avalar, operar o egresar. Cupo responde si hay margen para una urgencia de un tipo de cama. No bloquea a quien ya está en la sede.
 
-**Estación.** La cámara se queda en el puesto. La imagen no viaja al motor.
+**Estación.** La cámara se queda en el puesto. La imagen no viaja al motor. El detalle del espejo, los gestos, el RFID, el gemelo del paciente y el PDF está en [docs/estacion-gestos-gemelo.md](estacion-gestos-gemelo.md).
 
+- La cámara se muestra en espejo. Un recuadro marca el rostro: buscando, detectado, o el nombre si la plantilla local coincide.
 - La mano cuenta los dedos y resalta esa acción. Un número fuera de la lista no envía nada.
-- El puño confirma las acciones que no son críticas. Iniciar cirugía y otras críticas piden una confirmación explícita. La credencial RFID es opcional y la institución la puede exigir por acción.
+- El puño confirma la fila elegida. La estación no abre un formulario: la fila ya trae la responsabilidad y el paciente. `registrar_paciente` no se ofrece ahí. Si la acción exige RFID, solo se acerca la credencial; no hay campo para escribir y la sesión no sustituye esa lectura.
+- En la demostración, iniciar cirugía, registrar tratamiento, registrar procedimiento y registrar egreso piden RFID. El evento guarda que hubo confirmación, el autor y el dispositivo, sin el valor crudo de la credencial.
 - Registrar este rostro guarda una plantilla solo en ese navegador, después de identificarse. La próxima vez la cámara propone la identidad y el servidor vuelve a comprobar el permiso.
 - Si no hay cámara, la credencial y el toque siguen funcionando.
 
@@ -102,17 +104,33 @@ Cada alta, baja, cambio, asignación y delegación entra en el historial del cam
 
 Un gemelo es la ficha viva de un recurso. El estado actual se lee en el control. El historial dice cómo se llegó ahí. Una corrección agrega un evento nuevo; no borra el anterior.
 
-Desde el plano, una cama o un quirófano abre `/control/gemelo/...`. Desde Gemelos se filtra por tipo y por texto. Ahí están también las personas y los equipos, que no caben en el plano de camas.
+Desde el plano, una cama o un quirófano abre `/control/gemelo/...`. Desde Gemelos se filtra por tipo y por texto. Ahí están también las personas, los equipos y los pacientes, que no caben en el plano de camas.
+
+El gemelo del paciente vive en `/control/gemelo/paciente/[id]`. Muestra el estado vivo, tratamientos, procedimientos, eventos e hitos, y permite descargar la historia clínica en PDF. El archivo lo arma el motor en `GET /api/pacientes/{paciente_id}/historia.pdf`.
 
 ## Jornada de demostración
 
 En el control, con sesión de M. León o de A. Ruiz, la franja de simulación puede recorrer la jornada documentada: ingreso de Ana R. Soto, reserva de C-3-214, cirugía, limpieza y egreso. Los datos son sintéticos.
 
+En Laboratorio, **Correr paciente nuevo** crea a Camila Restrepo (`PAC-NUEVO-001`), recorre llegada, cama, tratamientos, procedimiento, cirugía, alta y limpieza, y deja el enlace al gemelo y la descarga del PDF.
+
+En la estación, el caso abierto que no es del censo queda en las primeras filas. No se escribe nada: la fila ya trae el paciente y el nombre del tratamiento. Con la planta de apertura:
+
+1. En Institución, entre con `dev-Ascendra` (también `dev-Paez` o `dev-Rosales`). Elija a la persona y asigne la función, o créela ya con responsabilidades. Si la sesión es de un médico, la credencial de administración sigue visible y el botón de asignar queda deshabilitado.
+2. En `est-admisiones`, `rfid-rincon` confirma la llegada de Elena Vargas y `rfid-castro` la registra en admisiones.
+3. En `est-piso3`, `rfid-herrera` avala, `rfid-leon` reserva la cama libre de cirugía y `rfid-ramirez` confirma la llegada. Ramírez registra Valoración inicial, Analgesia y Control de signos. Esas filas piden RFID.
+4. `rfid-perez` registra la curación de herida y el alta médica.
+5. En `est-admisiones`, `rfid-castro` registra el egreso de esa cama. La cama pasa a pendiente de limpieza.
+6. En Gemelos, abra al paciente y descargue la historia clínica (PDF).
+
+Si no aparece «Reservar» la cama, no queda una de cirugía disponible. En Laboratorio, **Reiniciar** devuelve la planta de apertura.
+
 Credenciales de esa jornada, también visibles al elegir puesto si se entra por la estación:
 
 | Persona | Credencial | Para qué |
 | --- | --- | --- |
-| M. León | `rfid-leon` | Cupos, aprobar recomendaciones |
+| G. Rincón | `rfid-rincon` | Llegada por portería |
+| M. León | `rfid-leon` | Cupos, reservar la cama del caso, aprobar recomendaciones |
 | J. Herrera | `rfid-herrera` | Avalar hospitalización |
 | L. Castro | `rfid-castro` | Registro y egreso |
 | Dra. Pérez | `rfid-perez` | Cirugía en el bloque |
@@ -132,6 +150,6 @@ Puestos útiles: `torre-muro` abre el control. `est-bloque` es la estación quir
 
 ## Límites
 
-Medihelp administra capacidad: recursos, estados, identidad, permisos, predicción y recomendación. No asigna tratamientos ni produce diagnósticos. El alta clínica entra como un hecho declarado por personal autorizado o por el sistema de origen.
+Medihelp administra capacidad: recursos, estados, identidad, permisos, predicción y recomendación. No asigna tratamientos ni produce diagnósticos. Un tratamiento o un procedimiento entra como un hecho declarado por personal autorizado, y queda en la historia del gemelo del paciente. El alta clínica entra como un hecho declarado por personal autorizado o por el sistema de origen.
 
 Los adaptadores de AS/400, DB2, Orbital y BMI traducen un registro ya extraído. No inventan la API del fabricante. Orbital y BMI permanecen detenidos hasta que el canal real esté documentado.

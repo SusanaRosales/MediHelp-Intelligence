@@ -5,7 +5,7 @@ import { Icono } from "../../../components/Icono";
 import { Aviso, Boton, CAMPO, Cabecera, Eyebrow, Tarjeta, Vacio } from "../../../components/ui";
 import { ErrorApi, pedir } from "../../../lib/api";
 import { fechaHora, hora, legible, posicion } from "../../../lib/formato";
-import { guardarSesion, leerSesion, Sesion } from "../../../lib/sesion";
+import { cerrarSesion, guardarSesion, leerSesion, Sesion } from "../../../lib/sesion";
 
 type Responsabilidad = { id: string; accion: string; descripcion: string; area: string | null; turno: string | null };
 type PersonaFila = {
@@ -39,7 +39,8 @@ type Panorama = {
   bitacora: { hora: string; autor: string; entidad: string; anterior?: Record<string, unknown> | null; nuevo?: Record<string, unknown> | null }[];
 };
 
-const VACIO = { nombre: "", cargo: "", especialidad: "", identificacion: "", rfid: "", area_id: "", turno: "manana" };
+const VACIO = { nombre: "", cargo: "", especialidad: "", identificacion: "", rfid: "", area_id: "", turno: "manana", responsabilidades: [] as string[] };
+const AVISO_ADMIN = "Para asignar responsabilidades entre con dev-Ascendra, dev-Paez o dev-Rosales.";
 const TURNOS: Record<string, string> = { manana: "Mañana (06:00–14:00)", tarde: "Tarde (14:00–22:00)", noche: "Noche (22:00–06:00)" };
 
 export default function Institucion() {
@@ -103,11 +104,11 @@ export default function Institucion() {
   async function entrar(evento: FormEvent) {
     evento.preventDefault();
     try {
-      const respuesta = await pedir<{ persona_id: string; nombre: string; cargo: string; pase: string; pase_expira: string }>(
+      const respuesta = await pedir<{ persona_id: string; nombre: string; cargo: string; pase: string; pase_expira: string; puede_administrar?: boolean }>(
         "/api/estacion/identificar",
         { method: "POST", body: JSON.stringify({ hospital_id: "hosp-demo", dispositivo_id: "torre-muro", tipo: "rfid", valor: credencial.trim() }) },
       );
-      const nueva = { personaId: respuesta.persona_id, nombre: respuesta.nombre, cargo: respuesta.cargo, pase: respuesta.pase, dispositivoId: "torre-muro", expira: respuesta.pase_expira };
+      const nueva = { personaId: respuesta.persona_id, nombre: respuesta.nombre, cargo: respuesta.cargo, pase: respuesta.pase, dispositivoId: "torre-muro", expira: respuesta.pase_expira, puedeAdministrar: Boolean(respuesta.puede_administrar) };
       guardarSesion(nueva);
       setSesion(nueva);
       setError("");
@@ -131,7 +132,7 @@ export default function Institucion() {
       );
       setRfidNueva({ nombre: creada.nombre, rfid: creada.rfid });
       setAviso(`${creada.nombre} quedó de alta.`);
-      setAlta(VACIO);
+      setAlta({ ...VACIO, responsabilidades: [] });
       setError("");
       cargar();
     } catch (exc) {
@@ -146,14 +147,35 @@ export default function Institucion() {
       "No se pudo cambiar el estado.",
     );
 
+  function cambiarCredencial() {
+    cerrarSesion();
+    setSesion(null);
+    setCredencial("");
+    setError("");
+    setAviso("");
+  }
+
   async function darResponsabilidad(evento: FormEvent) {
     evento.preventDefault();
     if (!elegida) return;
-    await administrar(
-      (pase) => pedir(`/api/institucion/personas/${elegida}/responsabilidades`, { method: "POST", body: JSON.stringify({ accion, area_id: areaAsignacion || null }) }, pase),
-      "Responsabilidad asignada.",
-      "No se pudo asignar.",
-    );
+    if (!sesion?.puedeAdministrar) {
+      setError(AVISO_ADMIN);
+      setAviso("");
+      return;
+    }
+    try {
+      const fila = await pedir<{ creada: boolean }>(
+        `/api/institucion/personas/${elegida}/responsabilidades`,
+        { method: "POST", body: JSON.stringify({ accion, area_id: areaAsignacion || null }) },
+        sesion.pase,
+      );
+      setAviso(fila.creada ? "Responsabilidad asignada." : "Esa persona ya tenía esa responsabilidad en esa área.");
+      setError("");
+      cargar();
+    } catch (exc) {
+      setError(exc instanceof ErrorApi ? exc.message : "No se pudo asignar.");
+      setAviso("");
+    }
   }
 
   const quitar = (id: string) =>
@@ -233,17 +255,24 @@ export default function Institucion() {
             <h2 className="font-headline text-headline-md">Administración del personal y de las reglas</h2>
             <p className="font-body text-body-md text-gris">Dar de baja no borra el historial ni el gemelo. Cada cambio queda en la bitácora.</p>
           </div>
-          {sesion ? (
-            <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-azul-profundo border border-azul-medio font-label text-label-sm">
-              <Icono nombre="escudo" className="w-4 h-4 text-turquesa" /> Sesión de {sesion.nombre}
-            </span>
-          ) : (
-            <form onSubmit={entrar} className="flex items-center gap-2">
-              <label htmlFor="credencial-admin" className="sr-only">Credencial de administración</label>
-              <input id="credencial-admin" value={credencial} onChange={(e) => setCredencial(e.target.value)} placeholder="Credencial de administración" className="focus-ring rounded-full bg-azul-profundo border border-azul-medio px-4 py-2 font-mono text-mono-md text-on-azul-oscuro placeholder:text-gris" />
-              <Boton type="submit">Entrar</Boton>
-            </form>
-          )}
+          <div className="flex flex-col items-stretch gap-2 sm:items-end">
+            {sesion && (
+              <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-azul-profundo border border-azul-medio font-label text-label-sm">
+                <Icono nombre="escudo" className="w-4 h-4 text-turquesa" /> Sesión de {sesion.nombre}
+              </span>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {sesion && <Boton type="button" variante="secundario" onClick={cambiarCredencial}>Cambiar credencial</Boton>}
+              {!sesion?.puedeAdministrar && (
+                <form onSubmit={entrar} className="flex items-center gap-2">
+                  <label htmlFor="credencial-admin" className="sr-only">Credencial de administración</label>
+                  <input id="credencial-admin" value={credencial} onChange={(e) => setCredencial(e.target.value)} placeholder="Credencial de administración" className="focus-ring rounded-full bg-azul-profundo border border-azul-medio px-4 py-2 font-mono text-mono-md text-on-azul-oscuro placeholder:text-gris" />
+                  <Boton type="submit">Entrar</Boton>
+                </form>
+              )}
+            </div>
+            {sesion && !sesion.puedeAdministrar && <p className="font-body text-label-sm text-gris max-w-sm sm:text-right">{AVISO_ADMIN}</p>}
+          </div>
         </section>
 
         {(error || aviso) && <div className="flex flex-col gap-2">{error && <Aviso tono="error">{error}</Aviso>}{aviso && <Aviso tono="ok">{aviso}</Aviso>}</div>}
@@ -289,10 +318,22 @@ export default function Institucion() {
               <select value={alta.turno} onChange={(e) => setAlta({ ...alta, turno: e.target.value })} className={`${CAMPO} bg-surface`} aria-label="Turno">
                 {Object.entries(TURNOS).map(([valor, nombre]) => <option key={valor} value={valor}>{nombre}</option>)}
               </select>
+              <label className="flex flex-col gap-1 font-label text-label-sm text-text-secondary md:col-span-2">
+                Responsabilidades
+                <select
+                  multiple
+                  value={alta.responsabilidades}
+                  onChange={(e) => setAlta({ ...alta, responsabilidades: Array.from(e.target.selectedOptions, (opcion) => opcion.value) })}
+                  className={`${CAMPO} bg-surface h-32`}
+                  aria-label="Responsabilidades"
+                >
+                  {(datos?.catalogo || []).map((item) => <option key={item.accion} value={item.accion}>{item.descripcion}</option>)}
+                </select>
+              </label>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="font-body text-label-sm text-text-secondary">La credencial se muestra una sola vez.</span>
-              <Boton type="submit">Crear persona</Boton>
+              <span className="font-body text-label-sm text-text-secondary">La credencial se muestra una sola vez. Puede elegir varias responsabilidades.</span>
+              <Boton type="submit" disabled={!sesion?.puedeAdministrar}>Crear persona</Boton>
             </div>
           </form>
           {rfidNueva && (
@@ -333,6 +374,7 @@ export default function Institucion() {
                 {persona.responsabilidades.length === 0 && <span className="font-body text-label-sm text-text-secondary">Sin responsabilidades asignadas.</span>}
               </div>
               <form onSubmit={darResponsabilidad} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                {!sesion?.puedeAdministrar && <p className="md:col-span-3 font-body text-label-sm text-text-secondary">{AVISO_ADMIN}</p>}
                 <label className="flex flex-col gap-1 font-label text-label-sm text-text-secondary">
                   Función
                   <select value={accion} onChange={(e) => setAccion(e.target.value)} className={CAMPO}>
@@ -346,7 +388,7 @@ export default function Institucion() {
                     {(datos?.areas || []).map((area) => <option key={area.id} value={area.id}>{area.nombre}</option>)}
                   </select>
                 </label>
-                <Boton type="submit">Asignar responsabilidad</Boton>
+                <Boton type="submit" disabled={!sesion?.puedeAdministrar}>Asignar responsabilidad</Boton>
               </form>
               <form onSubmit={delegarFuncion} className="bg-surface-soft border border-border rounded-md p-4 flex flex-col gap-3">
                 <span className="font-label text-label-lg text-azul-oscuro">Delegar la función elegida (solo lo que esta sesión posee)</span>

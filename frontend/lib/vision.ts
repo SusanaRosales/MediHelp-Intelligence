@@ -1,8 +1,12 @@
 export type Punto = { x: number; y: number };
 
+export type CajaRostro = { x: number; y: number; w: number; h: number };
+
 export type MarcoVision = {
   dedos: number | null;
   rostro: number[] | null;
+  rostroCaja: CajaRostro | null;
+  rostroDetectado: boolean;
 };
 
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.17/wasm";
@@ -46,7 +50,57 @@ export function vectorRostro(puntos: PuntoMp[]) {
   return vector;
 }
 
-function dibujar(canvas: HTMLCanvasElement, video: HTMLVideoElement, puntos: PuntoMp[] | null) {
+export function cajaRostro(puntos: PuntoMp[]): CajaRostro | null {
+  if (!puntos.length) return null;
+  let minX = 1;
+  let minY = 1;
+  let maxX = 0;
+  let maxY = 0;
+  for (const punto of puntos) {
+    minX = Math.min(minX, punto.x);
+    minY = Math.min(minY, punto.y);
+    maxX = Math.max(maxX, punto.x);
+    maxY = Math.max(maxY, punto.y);
+  }
+  const padX = (maxX - minX) * 0.12;
+  const padY = (maxY - minY) * 0.18;
+  const x = Math.max(0, minX - padX);
+  const y = Math.max(0, minY - padY);
+  const derecha = Math.min(1, maxX + padX);
+  const abajo = Math.min(1, maxY + padY);
+  return { x, y, w: Math.max(0.04, derecha - x), h: Math.max(0.04, abajo - y) };
+}
+
+function dibujarEsquinas(
+  contexto: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+) {
+  const largo = Math.max(12, Math.min(w, h) * 0.22);
+  contexto.beginPath();
+  contexto.moveTo(x, y + largo);
+  contexto.lineTo(x, y);
+  contexto.lineTo(x + largo, y);
+  contexto.moveTo(x + w - largo, y);
+  contexto.lineTo(x + w, y);
+  contexto.lineTo(x + w, y + largo);
+  contexto.moveTo(x + w, y + h - largo);
+  contexto.lineTo(x + w, y + h);
+  contexto.lineTo(x + w - largo, y + h);
+  contexto.moveTo(x + largo, y + h);
+  contexto.lineTo(x, y + h);
+  contexto.lineTo(x, y + h - largo);
+  contexto.stroke();
+}
+
+function dibujar(
+  canvas: HTMLCanvasElement,
+  video: HTMLVideoElement,
+  puntos: PuntoMp[] | null,
+  caja: CajaRostro | null,
+) {
   const contexto = canvas.getContext("2d");
   if (!contexto) return;
   const ancho = video.videoWidth || 640;
@@ -54,6 +108,18 @@ function dibujar(canvas: HTMLCanvasElement, video: HTMLVideoElement, puntos: Pun
   if (canvas.width !== ancho) canvas.width = ancho;
   if (canvas.height !== alto) canvas.height = alto;
   contexto.clearRect(0, 0, ancho, alto);
+  if (caja) {
+    const x = caja.x * ancho;
+    const y = caja.y * alto;
+    const w = caja.w * ancho;
+    const h = caja.h * alto;
+    contexto.strokeStyle = "rgba(18, 194, 181, 0.45)";
+    contexto.lineWidth = 2;
+    contexto.strokeRect(x, y, w, h);
+    contexto.strokeStyle = "#12C2B5";
+    contexto.lineWidth = 4;
+    dibujarEsquinas(contexto, x, y, w, h);
+  }
   if (!puntos) return;
   contexto.strokeStyle = "#12C2B5";
   contexto.fillStyle = "#12C2B5";
@@ -108,10 +174,14 @@ export async function iniciarVision(
       const rostro = rostros.detectForVideo(video, ahora);
       const puntos = mano.landmarks?.[0] as PuntoMp[] | undefined;
       const lado = mano.handednesses?.[0]?.[0]?.categoryName || "Right";
-      dibujar(canvas, video, puntos || null);
+      const marcas = rostro.faceLandmarks?.[0] as PuntoMp[] | undefined;
+      const caja = marcas ? cajaRostro(marcas) : null;
+      dibujar(canvas, video, puntos || null, caja);
       alCambio({
         dedos: puntos ? contarDedos(puntos, lado) : null,
-        rostro: rostro.faceLandmarks?.[0] ? vectorRostro(rostro.faceLandmarks[0] as PuntoMp[]) : null,
+        rostro: marcas ? vectorRostro(marcas) : null,
+        rostroCaja: caja,
+        rostroDetectado: Boolean(marcas),
       });
     }
     requestAnimationFrame(cuadro);

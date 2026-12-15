@@ -65,7 +65,7 @@ def recorrido_hasta(db, reloj, pub, hasta="salida", identificador="PAC-LARA", qu
         )),
         ("preparacion", instante(7, 40), "p-lozano", "ingresar_preparacion", dict(episodio_id=ep)),
         ("quirofano_entrada", instante(8, 20), "p-lozano", "ingresar_quirofano", dict(recurso_id=_qx(db, quirofano).id)),
-        ("cirugia_inicio", instante(8, 35), "p-mejia", "iniciar_cirugia", dict(recurso_id=_qx(db, quirofano).id)),
+        ("cirugia_inicio", instante(8, 35), "p-mejia", "iniciar_cirugia", dict(recurso_id=_qx(db, quirofano).id, confirmacion_rfid="rfid-mejia")),
         ("cirugia_fin", instante(9, 30), "p-mejia", "cerrar_cirugia", dict(recurso_id=_qx(db, quirofano).id)),
         ("quirofano_salida", instante(9, 40), "p-lozano", "salir_quirofano", dict(recurso_id=_qx(db, quirofano).id, episodio_id=ep)),
         ("recuperacion", instante(9, 45), "p-lozano", "ingresar_recuperacion", dict(episodio_id=ep)),
@@ -134,7 +134,7 @@ def test_la_entrada_al_quirofano_mueve_el_gemelo(plataforma):
     gemelo = db.get(GemeloEstado, _qx(db).id)
     assert gemelo.estado == "en_preparacion"
     recurso = _qx(db)
-    _hacer(db, reloj, pub, instante(8, 35), "p-mejia", "iniciar_cirugia", recurso_id=recurso.id)
+    _hacer(db, reloj, pub, instante(8, 35), "p-mejia", "iniciar_cirugia", recurso_id=recurso.id, confirmacion_rfid="rfid-mejia")
     assert db.get(GemeloEstado, recurso.id).estado == "en_cirugia"
 
 
@@ -170,13 +170,14 @@ def test_hito_repetido_o_sobre_episodio_cerrado_se_rechaza(plataforma):
 def test_rfid_es_opcional_y_se_puede_volver_a_exigir(plataforma):
     db, reloj, pub = plataforma
     criticas = db.query(Responsabilidad).filter_by(hospital_id=HOSPITAL_ID, critica=True).all()
-    assert criticas and not any(fila.exige_rfid for fila in criticas)
+    assert criticas
+    assert any(fila.accion == "iniciar_cirugia" and fila.exige_rfid for fila in criticas)
     recorrido_hasta(db, reloj, pub, hasta="cirugia_inicio")
     recurso = _qx(db)
     reloj.fijar(instante(8, 35))
     sin_confirmar = ejecutar(db, reloj, pub, _sol("p-mejia", "iniciar_cirugia", recurso_id=recurso.id, confirmada=False))
     assert sin_confirmar.resultado == "rechazado"
-    assert "confirmación" in sin_confirmar.motivo
+    assert "RFID" in (sin_confirmar.motivo or "") or "confirmación" in (sin_confirmar.motivo or "")
 
     configurar_accion(db, reloj, HOSPITAL_ID, "p-dev-ascendra", "iniciar_cirugia", exige_rfid=True)
     sin_rfid = ejecutar(db, reloj, pub, _sol("p-mejia", "iniciar_cirugia", recurso_id=recurso.id))

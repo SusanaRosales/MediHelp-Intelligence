@@ -5,11 +5,21 @@ import { useEffect, useState } from "react";
 import { Icono } from "../../components/Icono";
 import { useContexto } from "../../components/Shell";
 import { Aviso, Cabecera, Eyebrow, Tarjeta, Vacio } from "../../components/ui";
-import { ErrorApi, pedir } from "../../lib/api";
+import { API, ErrorApi, pedir } from "../../lib/api";
 import { MensajeFlujo, useFlujo } from "../../lib/flujo";
 import { duracion, hora, legible } from "../../lib/formato";
 import { leerSesion } from "../../lib/sesion";
 
+type ResultadoPacienteNuevo = {
+  paciente_id: string;
+  alias: string;
+  identificador: string;
+  episodio_id: string;
+  cama: string;
+  quirofano: string;
+  pdf: string;
+  gemelo: string;
+};
 type ResultadoRecorridos = {
   dia: number;
   episodios: string[];
@@ -53,6 +63,7 @@ export default function Laboratorio() {
   const [conectado, setConectado] = useState(false);
   const [salud, setSalud] = useState<boolean | null>(null);
   const [ultimoEpisodio, setUltimoEpisodio] = useState<string | null>(null);
+  const [pacienteNuevo, setPacienteNuevo] = useState<ResultadoPacienteNuevo | null>(null);
 
   useFlujo(
     (mensajeFlujo) => setLineas((previas) => [describir(mensajeFlujo), ...previas].slice(0, 80)),
@@ -87,6 +98,7 @@ export default function Laboratorio() {
     const r = (await operar("reiniciar", "/api/simulacion/reiniciar")) as { ahora: string } | null;
     if (r) {
       setResultado(null);
+      setPacienteNuevo(null);
       setTramos([]);
       setLineas([]);
       setMensaje({ ok: true, texto: `Jornada reiniciada. Reloj en ${hora(r.ahora)}.` });
@@ -98,6 +110,31 @@ export default function Laboratorio() {
     if (r) {
       setUltimoEpisodio(r.episodio_id);
       setMensaje({ ok: true, texto: `Jornada documentada lista: ${r.episodio_id} en ${r.cama}. Ocupadas: ${r.ocupadas}.` });
+    }
+  }
+
+  async function pacienteNuevoCaso() {
+    const r = (await operar("paciente-nuevo", "/api/simulacion/paciente-nuevo")) as ResultadoPacienteNuevo | null;
+    if (!r) return;
+    setPacienteNuevo(r);
+    setUltimoEpisodio(r.episodio_id);
+    setMensaje({ ok: true, texto: `${r.alias} (${r.identificador}) recorrió el alta, los tratamientos y el egreso en ${r.cama}.` });
+  }
+
+  async function descargarHistoria() {
+    if (!pacienteNuevo) return;
+    try {
+      const respuesta = await fetch(`${API}${pacienteNuevo.pdf}`, { cache: "no-store" });
+      if (!respuesta.ok) throw new ErrorApi("No se pudo generar la historia clínica.");
+      const blob = await respuesta.blob();
+      const url = URL.createObjectURL(blob);
+      const enlace = document.createElement("a");
+      enlace.href = url;
+      enlace.download = `historia-clinica-${pacienteNuevo.identificador}.pdf`;
+      enlace.click();
+      URL.revokeObjectURL(url);
+    } catch (exc) {
+      setMensaje({ ok: false, texto: exc instanceof ErrorApi ? exc.message : "No se pudo descargar el PDF." });
     }
   }
 
@@ -170,7 +207,7 @@ export default function Laboratorio() {
 
       {mensaje && <Aviso tono={mensaje.ok ? "ok" : "error"}>{mensaje.texto}</Aviso>}
 
-      <section aria-label="Controles de simulación" className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <section aria-label="Controles de simulación" className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-5">
         <article className="entra-cascada bg-surface border border-border rounded-lg p-5 mh-sombra flex flex-col justify-between gap-4">
           <div className="flex flex-col gap-1.5">
             <Eyebrow>Estado base</Eyebrow>
@@ -192,6 +229,16 @@ export default function Laboratorio() {
           </button>
         </article>
         <article className="entra-cascada bg-surface border border-border rounded-lg p-5 mh-sombra flex flex-col justify-between gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Eyebrow>Paciente nuevo</Eyebrow>
+            <h3 className="font-headline text-title-md text-azul-oscuro">Simular paciente nuevo</h3>
+            <p className="font-body text-body-md text-text-secondary">Crea a Camila Restrepo, recorre llegada, cama, tratamientos, procedimiento, cirugía, alta y limpieza. Al terminar queda el gemelo y el PDF.</p>
+          </div>
+          <button type="button" disabled={!!ocupado} onClick={pacienteNuevoCaso} className="focus-ring w-full py-2.5 px-4 rounded-full bg-turquesa text-on-turquesa hover:bg-turquesa-hover font-label text-label-sm transition-colors disabled:opacity-50">
+            {ocupado === "paciente-nuevo" ? "Recorriendo…" : "Correr paciente nuevo"}
+          </button>
+        </article>
+        <article className="entra-cascada bg-surface border border-border rounded-lg p-5 mh-sombra flex flex-col justify-between gap-4">
           <div className="flex flex-col gap-2">
             <Eyebrow>Lote sintético</Eyebrow>
             <h3 className="font-headline text-title-md text-azul-oscuro">Correr recorridos</h3>
@@ -206,6 +253,22 @@ export default function Laboratorio() {
           </button>
         </article>
       </section>
+
+      {pacienteNuevo && (
+        <section aria-label="Resultado del paciente nuevo" className="entra-cascada bg-surface border border-border rounded-lg p-5 mh-sombra flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <Eyebrow>Gemelo del paciente</Eyebrow>
+            <h3 className="font-headline text-title-md text-azul-oscuro">{pacienteNuevo.alias} · {pacienteNuevo.identificador}</h3>
+            <p className="font-body text-body-md text-text-secondary">Episodio {pacienteNuevo.episodio_id} · cama {pacienteNuevo.cama} · quirófano {pacienteNuevo.quirofano}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={pacienteNuevo.gemelo} className="focus-ring px-4 py-2 rounded-full bg-azul-oscuro text-on-azul-oscuro font-label text-label-sm">Abrir gemelo</Link>
+            <button type="button" onClick={() => void descargarHistoria()} className="focus-ring px-4 py-2 rounded-full bg-turquesa text-on-turquesa hover:bg-turquesa-hover font-label text-label-sm">
+              Descargar historia clínica (PDF)
+            </button>
+          </div>
+        </section>
+      )}
 
       {resultado && (
         <section aria-label="Resultados de recorridos" className="grid grid-cols-2 lg:grid-cols-4 gap-4">

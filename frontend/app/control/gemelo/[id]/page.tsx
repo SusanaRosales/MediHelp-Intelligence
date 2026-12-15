@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Icono } from "../../../../components/Icono";
 import { Aviso, Boton, CAMPO, Eyebrow } from "../../../../components/ui";
@@ -22,6 +23,7 @@ type Ficha = {
   version: number;
   actualizado_en: string;
   paciente: string | null;
+  paciente_id?: string | null;
   episodio_id: string | null;
   ocupada_desde: string | null;
   disponible_estimada: string | null;
@@ -69,6 +71,7 @@ function accionesPara(tipo: string, estado: string): AccionTurno[] {
 }
 
 export default function Gemelo({ params }: { params: { id: string } }) {
+  const router = useRouter();
   const [ficha, setFicha] = useState<Ficha | null>(null);
   const [error, setError] = useState("");
   const [pendiente, setPendiente] = useState<AccionTurno | null>(null);
@@ -88,6 +91,13 @@ export default function Gemelo({ params }: { params: { id: string } }) {
   useEffect(() => {
     cargar();
   }, [cargar]);
+
+  useEffect(() => {
+    if (ficha?.tipo === "paciente") {
+      const id = ficha.paciente_id || params.id.replace(/^rec-pac-/, "");
+      router.replace(`/control/gemelo/paciente/${id}`);
+    }
+  }, [ficha, params.id, router]);
 
   async function ejecutar(item: AccionTurno) {
     const sesion = leerSesion();

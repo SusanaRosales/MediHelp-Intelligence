@@ -625,6 +625,45 @@ def cerrar_anestesia(db, reloj, solicitud, persona, recurso, episodio) -> Efecto
     return efecto
 
 
+def _episodio_clinico(db, solicitud, episodio, recurso):
+    episodio = episodio or _episodio_de(db, solicitud)
+    if episodio is None and recurso is not None:
+        gemelo = _gemelo(db, recurso)
+        if gemelo and gemelo.episodio_id:
+            episodio = db.get(Episodio, gemelo.episodio_id)
+    return episodio
+
+
+def registrar_tratamiento(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+    episodio = _episodio_clinico(db, solicitud, episodio, recurso)
+    if episodio is None or episodio.estado == "cerrado":
+        return _rechazo(db, reloj, solicitud, persona, "No hay un episodio abierto para registrar el tratamiento.", recurso, None)
+    nombre = (solicitud.datos.get("nombre") or "").strip()
+    detalle = (solicitud.datos.get("detalle") or "").strip()
+    if not nombre:
+        return _rechazo(db, reloj, solicitud, persona, "El tratamiento necesita un nombre.", recurso, episodio.id)
+    texto = f"{persona.nombre} registra el tratamiento «{nombre}» de {episodio.alias_paciente}."
+    if detalle:
+        texto += f" {detalle}"
+    efecto = _evento_sin_gemelo(db, reloj, solicitud, persona, episodio.id, texto, "hecho", {"nombre": nombre, "detalle": detalle})
+    return efecto
+
+
+def registrar_procedimiento(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
+    episodio = _episodio_clinico(db, solicitud, episodio, recurso)
+    if episodio is None or episodio.estado == "cerrado":
+        return _rechazo(db, reloj, solicitud, persona, "No hay un episodio abierto para registrar el procedimiento.", recurso, None)
+    nombre = (solicitud.datos.get("nombre") or "").strip()
+    detalle = (solicitud.datos.get("detalle") or "").strip()
+    if not nombre:
+        return _rechazo(db, reloj, solicitud, persona, "El procedimiento necesita un nombre.", recurso, episodio.id)
+    texto = f"{persona.nombre} registra el procedimiento «{nombre}» de {episodio.alias_paciente}."
+    if detalle:
+        texto += f" {detalle}"
+    efecto = _evento_sin_gemelo(db, reloj, solicitud, persona, episodio.id, texto, "hecho", {"nombre": nombre, "detalle": detalle})
+    return efecto
+
+
 def registrar_consideracion(db, reloj, solicitud, persona, recurso, episodio) -> Efecto:
     episodio = episodio or _episodio_de(db, solicitud)
     if episodio is None or episodio.estado == "cerrado":
@@ -1117,6 +1156,8 @@ _MANEJADORES = {
     "iniciar_anestesia": iniciar_anestesia,
     "cerrar_anestesia": cerrar_anestesia,
     "registrar_consideracion": registrar_consideracion,
+    "registrar_tratamiento": registrar_tratamiento,
+    "registrar_procedimiento": registrar_procedimiento,
     "indicar_alta": indicar_alta,
     "ingreso_origen": ingreso_origen,
     "priorizar_limpieza": priorizar_limpieza,

@@ -376,6 +376,7 @@ def correr_jornada(db, reloj, publicador=None) -> dict:
     _actuar(
         db, reloj, pub, "p-castro", "registrar_egreso", "egreso Ana",
         recurso_id=_recurso.id, fuente="estacion", dispositivo_id="est-admisiones",
+        confirmacion_rfid="rfid-castro",
     )
     episodio = db.get(Episodio, "EP-10442")
     _recurso, gemelo = _cama(db, "C-3-214")
@@ -575,6 +576,7 @@ def correr_recorridos(
             agenda.en(inicio, lambda quirofano=quirofano, cirujano=cirujano: _actuar(
                 db, reloj, pub, cirujano, "iniciar_cirugia", "inicio cirugía",
                 recurso_id=quirofano.id, fuente="estacion", dispositivo_id="est-bloque",
+                confirmacion_rfid={"p-mejia": "rfid-mejia", "p-arango": "rfid-arango", "p-perez": "rfid-perez"}.get(cirujano, f"rfid-{cirujano}"),
                 **_rostro(cirujano),
             ))
             agenda.en(fin, lambda quirofano=quirofano, cirujano=cirujano: _actuar(
@@ -641,6 +643,7 @@ def correr_recorridos(
                 agenda.en(salida + timedelta(minutes=5), lambda n=n: _actuar(
                     db, reloj, pub, "p-castro", "registrar_egreso", "egreso cama",
                     recurso_id=camas[n], fuente="estacion", dispositivo_id="est-admisiones",
+                    confirmacion_rfid="rfid-castro",
                 ))
             ultima["salida"] = max(ultima["salida"] or salida, salida)
 
@@ -660,4 +663,208 @@ def correr_recorridos(
         "esperas_facturacion_largas": sum(1 for fila in plan if fila["espera_facturacion"] > 60),
         "hospitalizados": sum(1 for fila in plan if fila["hospitaliza"]),
         "ultima_salida": ultima["salida"],
+    }
+
+
+def correr_paciente_nuevo(db, reloj, publicador=None) -> dict:
+    """Recorre el alta de un paciente sintético nuevo, con tratamientos, procedimiento y cirugía."""
+    from medihelp.historia.gemelo import id_recurso_paciente
+    from medihelp.historia.servicio import asegurar_historia
+    from medihelp.nucleo.modelos import Paciente
+
+    pub = publicador
+    asegurar_historia(db, HOSPITAL_ID, reloj.ahora())
+    identificador = "PAC-NUEVO-001"
+    alias = "Camila Restrepo"
+    if db.query(Paciente).filter_by(hospital_id=HOSPITAL_ID, identificador=identificador).one_or_none() is not None:
+        identificador = f"PAC-NUEVO-{nuevo_id()[:6].upper()}"
+
+    def avanzar(minutos: int) -> None:
+        if hasattr(reloj, "avanzar"):
+            reloj.avanzar(minutes=minutos)
+        elif hasattr(reloj, "fijar"):
+            reloj.fijar(reloj.ahora() + timedelta(minutes=minutos))
+
+    avanzar(5)
+    llegada = _actuar(
+        db, reloj, pub, "p-rincon", "registrar_llegada", "llegada",
+        dispositivo_id="est-admisiones", fuente="estacion",
+        datos={"alias": alias, "identificador": identificador, "servicio": "cirugia_general", "motivo_operativo": "cirugia general"},
+    )
+    episodio_id = llegada.episodio_id
+    avanzar(8)
+    registro = _actuar(
+        db, reloj, pub, "p-castro", "registrar_paciente", "registro",
+        dispositivo_id="est-admisiones", fuente="estacion",
+        datos={
+            "alias": alias,
+            "identificador": identificador,
+            "servicio": "cirugia_general",
+            "motivo_operativo": "cirugia general",
+            "episodio_id": episodio_id,
+        },
+    )
+    episodio_id = registro.episodio_id or episodio_id
+    avanzar(6)
+    _actuar(
+        db, reloj, pub, "p-herrera", "avalar_hospitalizacion", "aval",
+        episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-piso3",
+    )
+    disponibles = _disponibles(db, "cirugia")
+    if not disponibles:
+        raise ErrorOperativo("No hay una cama de cirugía disponible para el paciente nuevo.")
+    cama, _gemelo = disponibles[0]
+    avanzar(4)
+    _actuar(
+        db, reloj, pub, "p-leon", "asignar_cama", "asignar cama",
+        recurso_id=cama.id, episodio_id=episodio_id,
+    )
+    avanzar(12)
+    _actuar(
+        db, reloj, pub, "p-ramirez", "confirmar_atencion", "llegada a piso",
+        recurso_id=cama.id, fuente="estacion", dispositivo_id="est-piso3",
+    )
+    tratamientos = [
+        ("Valoración inicial", "Ingreso a piso y revisión de signos."),
+        ("Analgesia", "Esquema de analgesia indicado por el equipo tratante."),
+        ("Control de signos", "Control de signos vitales en el turno."),
+    ]
+    for nombre, detalle in tratamientos:
+        avanzar(7)
+        _actuar(
+            db, reloj, pub, "p-ramirez", "registrar_tratamiento", nombre,
+            recurso_id=cama.id, episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-piso3",
+            confirmacion_rfid="rfid-ramirez",
+            datos={"nombre": nombre, "detalle": detalle},
+        )
+    avanzar(8)
+    _actuar(
+        db, reloj, pub, "p-perez", "registrar_procedimiento", "procedimiento",
+        recurso_id=cama.id, episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-bloque",
+        confirmacion_rfid="rfid-perez",
+        datos={"nombre": "Curación de herida", "detalle": "Procedimiento menor registrado en la estación."},
+    )
+    quirofano = (
+        db.query(Recurso, GemeloEstado)
+        .join(GemeloEstado, GemeloEstado.recurso_id == Recurso.id)
+        .filter(Recurso.hospital_id == HOSPITAL_ID, Recurso.tipo == "quirofano", GemeloEstado.estado == "disponible")
+        .order_by(Recurso.codigo)
+        .first()
+    )
+    if quirofano is None:
+        raise ErrorOperativo("No hay un quirófano disponible para el paciente nuevo.")
+    sala = quirofano[0]
+    avanzar(10)
+    _actuar(
+        db, reloj, pub, "p-leon", "programar_cirugia", "programar cirugía",
+        recurso_id=sala.id, episodio_id=episodio_id,
+        datos={
+            "cirujano_id": "p-perez",
+            "anestesiologo_id": "p-salas",
+            "episodio_id": episodio_id,
+            "inicio": reloj.ahora().isoformat(),
+            "duracion_minutos": 70,
+        },
+    )
+    avanzar(8)
+    _actuar(
+        db, reloj, pub, "p-salas", "confirmar_anestesia", "anestesia",
+        recurso_id=sala.id, fuente="estacion", dispositivo_id="est-bloque",
+    )
+    avanzar(6)
+    _actuar(
+        db, reloj, pub, "p-lozano", "ingresar_preparacion", "preparación",
+        episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-bloque",
+    )
+    avanzar(8)
+    _actuar(
+        db, reloj, pub, "p-lozano", "ingresar_quirofano", "entrada quirófano",
+        recurso_id=sala.id, episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-bloque",
+    )
+    avanzar(6)
+    _actuar(
+        db, reloj, pub, "p-perez", "iniciar_cirugia", "inicio cirugía",
+        recurso_id=sala.id, fuente="estacion", dispositivo_id="est-bloque",
+        confirmacion_rfid="rfid-perez", senal_rostro="rostro-perez",
+    )
+    avanzar(4)
+    _actuar(
+        db, reloj, pub, "p-salas", "iniciar_anestesia", "inicio anestesia",
+        recurso_id=sala.id, fuente="estacion", dispositivo_id="est-bloque",
+    )
+    avanzar(55)
+    _actuar(
+        db, reloj, pub, "p-salas", "cerrar_anestesia", "fin anestesia",
+        recurso_id=sala.id, fuente="estacion", dispositivo_id="est-bloque",
+    )
+    avanzar(3)
+    _actuar(
+        db, reloj, pub, "p-perez", "cerrar_cirugia", "fin cirugía",
+        recurso_id=sala.id, fuente="estacion", dispositivo_id="est-bloque",
+        confirmacion_rfid="rfid-perez",
+    )
+    avanzar(5)
+    _actuar(
+        db, reloj, pub, "p-lozano", "salir_quirofano", "salida quirófano",
+        recurso_id=sala.id, episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-bloque",
+    )
+    avanzar(6)
+    _actuar(
+        db, reloj, pub, "p-lozano", "ingresar_recuperacion", "recuperación",
+        episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-bloque",
+    )
+    avanzar(25)
+    _actuar(
+        db, reloj, pub, "p-lozano", "salir_recuperacion", "salida recuperación",
+        episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-bloque",
+        datos={"destino": "hospitalizacion"},
+    )
+    avanzar(8)
+    _actuar(
+        db, reloj, pub, "p-diaz", "iniciar_limpieza", "aseo quirófano",
+        recurso_id=sala.id, fuente="estacion", dispositivo_id="est-aseo-bloque",
+    )
+    avanzar(18)
+    _actuar(
+        db, reloj, pub, "p-diaz", "cerrar_limpieza", "fin aseo quirófano",
+        recurso_id=sala.id, fuente="estacion", dispositivo_id="est-aseo-bloque",
+    )
+    avanzar(10)
+    _actuar(
+        db, reloj, pub, "p-herrera", "registrar_consideracion", "consideración",
+        episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-piso3",
+        datos={"texto": "Evolución favorable. Se mantiene observación en piso."},
+    )
+    avanzar(20)
+    _actuar(
+        db, reloj, pub, "p-perez", "registrar_alta_medica", "alta médica",
+        episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-bloque",
+    )
+    avanzar(12)
+    _actuar(
+        db, reloj, pub, "p-castro", "registrar_egreso", "egreso",
+        recurso_id=cama.id, episodio_id=episodio_id, fuente="estacion", dispositivo_id="est-admisiones",
+        confirmacion_rfid="rfid-castro",
+    )
+    avanzar(8)
+    _actuar(
+        db, reloj, pub, "p-diaz", "iniciar_limpieza", "aseo cama",
+        recurso_id=cama.id, fuente="estacion", dispositivo_id="est-aseo-bloque",
+    )
+    avanzar(20)
+    _actuar(
+        db, reloj, pub, "p-diaz", "cerrar_limpieza", "fin aseo cama",
+        recurso_id=cama.id, fuente="estacion", dispositivo_id="est-aseo-bloque",
+    )
+    paciente = db.query(Paciente).filter_by(hospital_id=HOSPITAL_ID, identificador=identificador).one()
+    return {
+        "paciente_id": paciente.id,
+        "alias": paciente.alias,
+        "identificador": paciente.identificador,
+        "episodio_id": episodio_id,
+        "cama": cama.codigo,
+        "quirofano": sala.codigo,
+        "recurso_id": id_recurso_paciente(paciente.id),
+        "pdf": f"/api/pacientes/{paciente.id}/historia.pdf",
+        "gemelo": f"/control/gemelo/paciente/{paciente.id}",
     }

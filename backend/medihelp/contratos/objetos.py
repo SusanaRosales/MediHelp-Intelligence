@@ -69,6 +69,8 @@ class AccionNumerada(BaseModel):
     critica: bool = False
     exige_rfid: bool = False
     exige_rostro: bool = False
+    pide_datos: bool = False
+    datos: dict[str, str] = Field(default_factory=dict)
 
 
 class SesionEstacion(BaseModel):
@@ -83,6 +85,7 @@ class SesionEstacion(BaseModel):
     acciones: list[AccionNumerada]
     acciones_fuera_de_lista: int = 0
     aviso_ubicacion: str | None = None
+    puede_administrar: bool = False
 
 
 class Ocupacion(BaseModel):

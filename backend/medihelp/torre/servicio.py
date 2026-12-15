@@ -442,6 +442,7 @@ def detalle(db, hospital_id: str, recurso_id: str, persona_id: str | None = None
         "version": gemelo.version,
         "actualizado_en": gemelo.actualizado_en,
         "paciente": gemelo.alias_paciente if ver else None,
+        "paciente_id": (gemelo.detalle or {}).get("paciente_id") if recurso.tipo == "paciente" else None,
         "episodio_id": gemelo.episodio_id if ver else None,
         "responsable_id": gemelo.responsable_id,
         "ocupada_desde": gemelo.ocupada_desde,
@@ -502,6 +503,7 @@ def listar_gemelos(db, hospital_id: str, tipo: str | None = None, q: str | None 
                 "version": gemelo.version,
                 "actualizado_en": gemelo.actualizado_en,
                 "paciente": gemelo.alias_paciente if ver else None,
+                "paciente_id": (gemelo.detalle or {}).get("paciente_id") if recurso.tipo == "paciente" else None,
                 "es_contingencia": recurso.es_contingencia,
                 "disponible_estimada": gemelo.disponible_estimada,
             }

@@ -301,7 +301,7 @@ def actualizar_persona(db, reloj, hospital_id: str, actor_id: str, persona_id: s
 def asignar_responsabilidad(
     db, reloj, hospital_id: str, actor_id: str, persona_id: str, accion: str,
     area_id: str | None = None, turno: str | None = None,
-) -> AsignacionResponsabilidad:
+) -> tuple[AsignacionResponsabilidad, bool]:
     actor = exigir_administracion(db, reloj, hospital_id, actor_id)
     persona = _persona_humana(db, hospital_id, persona_id)
     responsabilidad = (
@@ -325,7 +325,7 @@ def asignar_responsabilidad(
         .one_or_none()
     )
     if existente is not None:
-        return existente
+        return existente, False
     fila = AsignacionResponsabilidad(
         id=nuevo_id(),
         hospital_id=hospital_id,
@@ -343,7 +343,7 @@ def asignar_responsabilidad(
         "persona_id": persona.id, "accion": accion, "area_id": area_id, "turno": turno,
     })
     db.flush()
-    return fila
+    return fila, True
 
 
 def retirar_asignacion(db, reloj, hospital_id: str, actor_id: str, asignacion_id: str) -> AsignacionResponsabilidad:

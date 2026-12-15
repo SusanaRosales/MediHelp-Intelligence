@@ -26,8 +26,8 @@ CAPAS = {
     "identidad": 3,
     # 4. Lectores del evento: reporte vivo y recorrido del paciente.
     "reporte": 4, "recorrido": 4,
-    # 5. Aplicación: el ciclo de una solicitud y la administración de la institución.
-    "ciclo": 5, "institucion.admin": 5,
+    # 5. Aplicación: el ciclo de una solicitud, la administración y la historia del paciente.
+    "ciclo": 5, "institucion.admin": 5, "historia": 5,
     # 6. Entradas y cálculo: adaptadores e inteligencia.
     "conexion": 6, "inteligencia": 6,
     # 7. Superficies de lectura y operación.
@@ -58,6 +58,10 @@ EXCEPCIONES = {
     ("institucion/semilla.py", "inteligencia"): (
         "La semilla de demostración registra el modelo de estancia en producción. "
         "Salida: sembrar el modelo desde el arranque de inteligencia."
+    ),
+    ("ciclo.py", "historia"): (
+        "Tras aplicar una acción, el ciclo actualiza el gemelo del paciente. "
+        "Salida: que historia reaccione al evento aplicado, como el reporte."
     ),
 }
 

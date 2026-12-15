@@ -44,13 +44,14 @@ def fabrica_de(motor):
 
 def registrar_modelos() -> None:
     from medihelp.conexion import modelos as _conexion
+    from medihelp.historia import modelos as _historia
     from medihelp.institucion import modelos as _institucion
     from medihelp.inteligencia import modelos as _inteligencia
     from medihelp.nucleo import modelos as _nucleo
     from medihelp.recorrido import modelos as _recorrido
     from medihelp.reporte import modelos as _reporte
 
-    del _conexion, _institucion, _inteligencia, _nucleo, _recorrido, _reporte
+    del _conexion, _historia, _institucion, _inteligencia, _nucleo, _recorrido, _reporte
 
 
 def crear_tablas(motor) -> None:

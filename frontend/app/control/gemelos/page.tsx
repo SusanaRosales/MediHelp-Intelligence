@@ -18,6 +18,7 @@ type Gemelo = {
   piso: number | null;
   version: number;
   paciente: string | null;
+  paciente_id?: string | null;
 };
 
 const TIPOS = [
@@ -26,7 +27,16 @@ const TIPOS = [
   ["quirofano", "Quirófanos"],
   ["personal", "Personas"],
   ["equipo", "Equipos"],
+  ["paciente", "Pacientes"],
 ];
+
+function hrefGemelo(gemelo: Gemelo) {
+  if (gemelo.tipo === "paciente") {
+    const id = gemelo.paciente_id || gemelo.recurso_id.replace(/^rec-pac-/, "");
+    return `/control/gemelo/paciente/${id}`;
+  }
+  return `/control/gemelo/${gemelo.recurso_id}`;
+}
 
 export default function Gemelos() {
   const [tipo, setTipo] = useState("cama");
@@ -40,7 +50,8 @@ export default function Gemelos() {
     if (q.trim()) qs.set("q", q.trim());
     if (sesion) qs.set("persona_id", sesion.personaId);
     const espera = window.setTimeout(() => {
-      pedir<Gemelo[]>(`/api/torre/gemelos?${qs}`).then(setFilas).catch(() => setFilas([]));
+      const ruta = tipo === "paciente" ? `/api/pacientes?${qs}` : `/api/torre/gemelos?${qs}`;
+      pedir<Gemelo[]>(ruta).then(setFilas).catch(() => setFilas([]));
     }, 150);
     return () => window.clearTimeout(espera);
   }, [tipo, q]);
@@ -87,7 +98,7 @@ export default function Gemelos() {
                   return (
                     <tr key={gemelo.recurso_id} className="hover:bg-surface-soft transition-colors duration-hover-focus">
                       <td className="py-3 pr-4">
-                        <Link href={`/control/gemelo/${gemelo.recurso_id}`} className="focus-ring font-mono text-mono-md text-azul-oscuro underline-offset-4 hover:underline">
+                        <Link href={hrefGemelo(gemelo)} className="focus-ring font-mono text-mono-md text-azul-oscuro underline-offset-4 hover:underline">
                           {gemelo.codigo}
                         </Link>
                         <span className="block font-label text-label-sm text-text-secondary">{gemelo.nombre}</span>

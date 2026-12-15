@@ -5,6 +5,7 @@ export type Sesion = {
   pase: string;
   dispositivoId: string;
   expira: string;
+  puedeAdministrar?: boolean;
 };
 
 const CLAVE = "medihelp-sesion";

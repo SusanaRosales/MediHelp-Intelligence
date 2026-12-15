@@ -2,7 +2,7 @@
 
 Plataforma de inteligencia y gestión de capacidad hospitalaria. Observa camas, quirófanos, personal y equipos mediante gemelos digitales, deja que una persona identificada declare lo que ocurre y propone decisiones que alguien con permiso aprueba.
 
-No reemplaza el sistema de información del hospital. No asigna tratamientos ni produce diagnósticos. El alta clínica entra como un hecho declarado por personal autorizado o por el sistema de origen.
+No reemplaza el sistema de información del hospital. No asigna tratamientos ni produce diagnósticos. Un tratamiento o un procedimiento entra como un hecho declarado por personal autorizado. El alta clínica entra como un hecho declarado por personal autorizado o por el sistema de origen.
 
 Hay tres sistemas separados. Comparten el mismo núcleo y no comparten pantalla.
 
@@ -99,12 +99,13 @@ El resto de la jornada de demostración, con puestos y credenciales de turno, es
 
 ## Qué hace cada sistema
 
-**Control.** Muestra el plano y la banda de ocupación. Cada cama o quirófano abre una ficha a la derecha: estado, versión y últimos eventos. La ficha completa está en `/control/gemelo/...`. Cupo responde si hay margen para una urgencia de un tipo de cama. No bloquea a quien ya está en la sede. La ocupación útil es camas ocupadas sobre camas dotadas, menos bloqueadas y en mantenimiento.
+**Control.** Muestra el plano y la banda de ocupación. Cada cama o quirófano abre una ficha a la derecha: estado, versión y últimos eventos. La ficha completa está en `/control/gemelo/...`. El filtro Pacientes abre el gemelo del paciente y la descarga de su historia clínica en PDF. Cupo responde si hay margen para una urgencia de un tipo de cama. No bloquea a quien ya está en la sede. La ocupación útil es camas ocupadas sobre camas dotadas, menos bloqueadas y en mantenimiento.
 
-**Estación.** La cámara se queda en el puesto. La imagen no viaja al motor.
+**Estación.** La cámara se queda en el puesto. La imagen no viaja al motor. El flujo completo está en [docs/estacion-gestos-gemelo.md](docs/estacion-gestos-gemelo.md).
 
+- La cámara se muestra en espejo y un recuadro marca el rostro detectado.
 - La mano cuenta los dedos y resalta esa acción.
-- El puño confirma las acciones que no son críticas. Las críticas piden una confirmación explícita. La credencial RFID es opcional: la institución la exige por acción en Control → Institución (`POST /api/institucion/acciones/{accion}` con `exige_rfid`).
+- El puño confirma la fila elegida. No abre un formulario: el título de la fila es el registro. Si exige RFID, se acerca la credencial y no hay campo para escribir. La institución puede cambiar la exigencia por acción en Control → Institución (`POST /api/institucion/acciones/{accion}` con `exige_rfid`).
 - Registrar un rostro guarda la plantilla solo en ese navegador, después de identificarse.
 - Sin cámara, la credencial y el toque siguen funcionando.
 
@@ -138,6 +139,7 @@ backend/                Motor en Python (FastAPI)
     nucleo/         eventos, gemelos, reglas y ocupación
     torre/          plano y fichas del control
     estacion/       acciones del puesto
+    historia/       tratamientos, procedimientos, gemelo del paciente y PDF
     inteligencia/   estimación, política y optimización
     reporte/        informes ya escritos
     simulacion/     jornada sintética
